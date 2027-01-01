@@ -25,7 +25,15 @@ typedef int zend_result;
 #endif
 #if PHP_VERSION_ID < 80200
 # include "ext/standard/php_lcg.h"
+# include "ext/standard/basic_functions.h"
 extern php_lcg_globals lcg_globals;
+#endif
+
+#if PHP_VERSION_ID < 70000
+typedef int sapi_done_t;
+typedef unsigned int sapi_len_t;
+#else
+typedef size_t sapi_done_t, sapi_len_t;
 #endif
 
 static php_request_t *current;
@@ -56,7 +64,7 @@ static const phox_php_types_field_t *request_header(const char *name)
 
 /* ---- callbacks PHP makes ---- */
 
-static size_t phox_ub_write(const char *str, size_t len)
+static sapi_done_t phox_ub_write(const char *str, sapi_len_t len)
 {
 	if (out.len + len > out.cap) {
 		size_t cap = MAX(out.cap * 2, out.len + len + 8192);
@@ -108,7 +116,7 @@ static int phox_send_headers(sapi_headers_struct *h)
 	return SAPI_HEADER_SENT_SUCCESSFULLY;
 }
 
-static size_t phox_read_post(char *buf, size_t want)
+static sapi_done_t phox_read_post(char *buf, sapi_len_t want)
 {
 	size_t n = MIN(want, current->body.len - body_read);
 	memcpy(buf, current->body.ptr + body_read, n);
@@ -132,7 +140,9 @@ static void phox_register_variables(zval *vars)
 	}
 }
 
-#if PHP_VERSION_ID < 80000
+#if PHP_VERSION_ID < 70100
+static void phox_log(char *message)
+#elif PHP_VERSION_ID < 80000
 static void phox_log(char *message, int type)
 #else
 static void phox_log(const char *message, int type)
@@ -184,7 +194,9 @@ static sapi_module_struct phox_module = {
 	.log_message = phox_log,
 	/* The host hands php.ini over. Never look for one in the sandbox. */
 	.php_ini_ignore = 1,
+#if PHP_VERSION_ID >= 50400
 	.php_ini_ignore_cwd = 1,
+#endif
 };
 
 /* ---- calls the host makes ---- */
@@ -215,7 +227,9 @@ void exports_php_init(void)
 	network = __wasi_sockets_utils__borrow_network().__handle;
 	phox_php_host_ini(&ini);
 
+#if PHP_VERSION_ID >= 70100
 	zend_signal_startup();
+#endif
 	sapi_startup(&phox_module);
 	/* The INI scanner reads a little past the end. */
 	char *entries = calloc(1, ini.len + 64);
@@ -264,16 +278,24 @@ void exports_php_handle(php_request_t *req, php_list_string_t *changed, php_resp
 	zend_first_try {
 		if (php_request_startup() == SUCCESS) {
 			for (size_t i = 0; i < changed->len; i++) {
-				zend_string *path = zend_string_init((char *) changed->ptr[i].ptr, changed->ptr[i].len, 0);
 #if PHP_VERSION_ID < 80100
-				zend_accel_invalidate(ZSTR_VAL(path), ZSTR_LEN(path), true);
+				char *path = bytes_dup(changed->ptr[i].ptr, changed->ptr[i].len);
+				zend_accel_invalidate(path, changed->ptr[i].len, true);
+				free(path);
 #else
+				zend_string *path = zend_string_init((char *) changed->ptr[i].ptr, changed->ptr[i].len, 0);
 				zend_accel_invalidate(path, true);
-#endif
 				zend_string_release(path);
+#endif
 			}
 			zend_file_handle file;
+#if PHP_VERSION_ID < 70400
+			memset(&file, 0, sizeof(file));
+			file.type = ZEND_HANDLE_FILENAME;
+			file.filename = script;
+#else
 			zend_stream_init_filename(&file, script);
+#endif
 #if PHP_VERSION_ID < 80100
 			php_execute_script(&file); /* and it closes the file */
 #else
@@ -305,6 +327,12 @@ void exports_php_handle(php_request_t *req, php_list_string_t *changed, php_resp
 	php_list_string_free(changed);
 }
 
+#if PHP_VERSION_ID < 50500
+/* A fix for the opcache of newer versions brought these. */
+# define zend_accel_hash_load_entry(bucket) (*(bucket))
+# define zend_accel_hash_direct_data(entry) ((entry)->indirect ? NULL : (entry)->data)
+#endif
+
 void exports_php_scripts(php_list_string_t *ret)
 {
 	memset(ret, 0, sizeof(*ret));
@@ -317,8 +345,16 @@ void exports_php_scripts(php_list_string_t *ret)
 		for (zend_accel_hash_entry *e = zend_accel_hash_load_entry(&hash->hash_table[i]); e; e = e->next) {
 			zend_persistent_script *script = zend_accel_hash_direct_data(e);
 			if (script && ret->len < hash->num_direct_entries) {
+#if PHP_VERSION_ID < 70000
+				php_string_dup_n(&ret->ptr[ret->len++], script->full_path, script->full_path_len);
+#else
+# if PHP_VERSION_ID < 70100
+				zend_string *name = script->full_path;
+# else
 				zend_string *name = script->script.filename;
+# endif
 				php_string_dup_n(&ret->ptr[ret->len++], ZSTR_VAL(name), ZSTR_LEN(name));
+#endif
 			}
 		}
 	}
@@ -334,6 +370,11 @@ void exports_php_seal(void)
 	/* All random numbers that need not be secure come from this, and every request starts with
 	 * what is in the snapshot. Newer versions forget it after each request. */
 	lcg_globals.seeded = 0;
+#endif
+#if PHP_VERSION_ID < 70100
+	/* These were meant to have one seed for the life of a process. */
+	BG(rand_is_seeded) = 0;
+	BG(mt_rand_is_seeded) = 0;
 #endif
 	resumed = false;
 }

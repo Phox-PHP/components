@@ -4,12 +4,37 @@
 #ifndef PDO_COMPAT_H
 #define PDO_COMPAT_H
 
+#if PHP_VERSION_ID < 70000
+# include "pdo_compat5.h"
+#else
+typedef size_t sql_len_t, text_len_t, id_len_t, column_len_t;
+# define METHODS const
+# define SET_COLUMN_NAME(column, string) ((column)->name = (string))
+# define FREE_COLUMN_NAME(column) zend_string_release((column)->name)
+# define PARAM_VALUE(param) (&(param)->parameter)
+# define STRING_BYTES_P(z) bytes_of(Z_STR_P(z))
+#endif
+
+#if PHP_VERSION_ID >= 70000 && PHP_VERSION_ID < 70100
+# define OBJ_FLAGS(object) GC_FLAGS(object)
+#endif
+#if PHP_VERSION_ID < 70100
+static inline void pdo_throw_exception(unsigned int code, char *message, pdo_error_type *state)
+{
+	zend_throw_exception_ex(php_pdo_get_exception(), code, "SQLSTATE[%s] [%u] %s", *state, code, message);
+}
+#endif
+
 #if PHP_VERSION_ID < 80000
 # include "ext/pdo/php_pdo_int.h"
-# include "ext/standard/php_smart_string.h"
+# if PHP_VERSION_ID >= 70000
+#  include "ext/standard/php_smart_string.h"
+# endif
 # define ZVAL_STRINGL_FAST ZVAL_STRINGL
 typedef int zend_result;
+#endif
 
+#if PHP_VERSION_ID >= 70000 && PHP_VERSION_ID < 80000
 static inline zend_string *zend_string_concat3(const char *a, size_t a_len, const char *b, size_t b_len, const char *c, size_t c_len)
 {
 	zend_string *s = zend_string_safe_alloc(1, a_len + b_len, c_len, 0);
@@ -19,6 +44,9 @@ static inline zend_string *zend_string_concat3(const char *a, size_t a_len, cons
 	ZSTR_VAL(s)[ZSTR_LEN(s)] = 0;
 	return s;
 }
+#endif
+
+#if PHP_VERSION_ID < 80000
 # define zend_string_concat2(a, a_len, b, b_len) zend_string_concat3(a, a_len, b, b_len, "", 0)
 
 /* A statement that runs again can have other columns than the first time, say after an ALTER
@@ -28,7 +56,7 @@ static inline void php_pdo_stmt_set_column_count(pdo_stmt_t *stmt, int count)
 	if (stmt->columns && count != stmt->column_count) {
 		for (int i = 0; i < stmt->column_count; i++) {
 			if (stmt->columns[i].name) {
-				zend_string_release(stmt->columns[i].name);
+				FREE_COLUMN_NAME(&stmt->columns[i]);
 			}
 		}
 		efree(stmt->columns);
@@ -60,7 +88,7 @@ static inline zend_string *zend_u64_to_str(uint64_t n)
 static inline int phox_parse_params(pdo_stmt_t *stmt, zend_string *sql, zend_string **rewritten)
 {
 	char *out = NULL;
-	size_t len = 0;
+	text_len_t len = 0;
 	int result = pdo_parse_params(stmt, ZSTR_VAL(sql), ZSTR_LEN(sql), &out, &len);
 	if (out) {
 		*rewritten = zend_string_init(out, len, 0);
@@ -71,7 +99,7 @@ static inline int phox_parse_params(pdo_stmt_t *stmt, zend_string *sql, zend_str
 # define pdo_parse_params phox_parse_params
 #endif
 
-#if PHP_VERSION_ID < 80500
+#if PHP_VERSION_ID >= 70000 && PHP_VERSION_ID < 80500
 /* At the end of a request PHP may free the connection before its statements. */
 static inline bool php_pdo_stmt_valid_db_obj_handle(const pdo_stmt_t *stmt)
 {

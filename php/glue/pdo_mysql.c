@@ -102,6 +102,9 @@ typedef struct statement {
 	zval *row;
 	/* All results were asked for. */
 	bool done;
+#if PHP_VERSION_ID < 70000
+	zval *handed_out;
+#endif
 } statement;
 
 /* ---- errors ---- */
@@ -353,7 +356,7 @@ static int stmt_execute(pdo_stmt_t *stmt)
 			switch (Z_TYPE_P(z)) {
 				case IS_STRING:
 					v->tag = PHOX_PHP_DATABASE_VALUE_TEXT;
-					v->val.text = bytes_of(Z_STR_P(z));
+					v->val.text = STRING_BYTES_P(z);
 					break;
 				case IS_DOUBLE:
 					v->tag = PHOX_PHP_DATABASE_VALUE_FLOAT;
@@ -472,9 +475,9 @@ static int stmt_describe(pdo_stmt_t *stmt, int colno)
 	for (size_t i = 0; i < S->columns.len; i++) {
 		const phox_php_database_column_t *c = &S->columns.ptr[i];
 		if (S->H->fetch_table_names) {
-			cols[i].name = zend_string_concat3((char *) c->table.ptr, c->table.len, ".", 1, (char *) c->name.ptr, c->name.len);
+			SET_COLUMN_NAME(&cols[i], zend_string_concat3((char *) c->table.ptr, c->table.len, ".", 1, (char *) c->name.ptr, c->name.len));
 		} else {
-			cols[i].name = zend_string_init((char *) c->name.ptr, c->name.len, 0);
+			SET_COLUMN_NAME(&cols[i], zend_string_init((char *) c->name.ptr, c->name.len, 0));
 		}
 		cols[i].precision = c->decimals;
 		cols[i].maxlen = c->length;
@@ -498,7 +501,7 @@ static int stmt_get_col(pdo_stmt_t *stmt, int colno, zval *result, enum pdo_para
 }
 #else
 /* stmt_describe() has told PDO whether it gets a zval or the bytes of a string. */
-static int stmt_get_col(pdo_stmt_t *stmt, int colno, char **ptr, size_t *len, int *caller_frees)
+static int stmt_get_col(pdo_stmt_t *stmt, int colno, char **ptr, column_len_t *len, int *caller_frees)
 {
 	statement *S = stmt->driver_data;
 
@@ -507,8 +510,14 @@ static int stmt_get_col(pdo_stmt_t *stmt, int colno, char **ptr, size_t *len, in
 	}
 	zval *z = &S->row[colno];
 	if (S->prepared) {
+#if PHP_VERSION_ID < 70000
+		ALLOC_ZVAL(S->handed_out);
+		ZVAL_COPY(S->handed_out, z);
+		*ptr = (char *) &S->handed_out;
+#else
 		Z_TRY_ADDREF_P(z);
 		*ptr = (char *) z;
+#endif
 		*len = sizeof(*z);
 	} else if (Z_TYPE_P(z) == IS_STRING) {
 		*ptr = Z_STRVAL_P(z);
@@ -536,7 +545,7 @@ static int stmt_param_hook(pdo_stmt_t *stmt, struct pdo_bound_param_data *param,
 		return 1;
 	}
 
-	zval *value = &param->parameter, *bound = &S->params[param->paramno];
+	zval *value = PARAM_VALUE(param), *bound = &S->params[param->paramno];
 	enum pdo_param_type type = PDO_PARAM_TYPE(param->param_type);
 	ZVAL_DEREF(value);
 	if (type == PDO_PARAM_NULL || Z_TYPE_P(value) == IS_NULL) {
@@ -549,16 +558,35 @@ static int stmt_param_hook(pdo_stmt_t *stmt, struct pdo_bound_param_data *param,
 	}
 	if (type == PDO_PARAM_LOB && Z_TYPE_P(value) == IS_RESOURCE) {
 		php_stream *stream;
+#if PHP_VERSION_ID < 70000
+		SEPARATE_ZVAL_IF_NOT_REF(&param->parameter);
+		value = param->parameter;
+		php_stream_from_zval_no_verify(stream, &value);
+#else
 		php_stream_from_zval_no_verify(stream, value);
+#endif
 		if (!stream) {
 			pdo_raise_impl_error(stmt->dbh, stmt, "HY105", "Expected a stream resource");
 			return 0;
 		}
+#if PHP_VERSION_ID < 70000
+		char *text = NULL;
+		size_t len = php_stream_copy_to_mem(stream, &text, PHP_STREAM_COPY_ALL, 0);
+		zend_string *s = text ? zend_string_init(text, len, 0) : NULL;
+		if (text) {
+			efree(text);
+		}
+#else
 		zend_string *s = php_stream_copy_to_mem(stream, PHP_STREAM_COPY_ALL, 0);
+#endif
 		zval_ptr_dtor(value);
 		ZVAL_STR(value, s ? s : ZSTR_EMPTY_ALLOC());
 	}
+#if PHP_VERSION_ID < 70000
+	if (Z_TYPE_P(value) > IS_BOOL && Z_TYPE_P(value) != IS_STRING) {
+#else
 	if (Z_TYPE_P(value) > IS_STRING) {
+#endif
 		return 0;
 	}
 	zval_ptr_dtor(bound);
@@ -612,7 +640,7 @@ static int stmt_col_meta(pdo_stmt_t *stmt, zend_long colno, zval *return_value)
 	return SUCCESS;
 }
 
-static const struct pdo_stmt_methods stmt_methods = {
+static METHODS struct pdo_stmt_methods stmt_methods = {
 	stmt_dtor,
 	stmt_execute,
 	stmt_fetch,
@@ -733,11 +761,13 @@ static zend_string *dbh_quoter(pdo_dbh_t *dbh, const zend_string *unquoted, enum
 	const char *prefix = "";
 	bytes_t text = bytes_of(unquoted), quoted;
 
-	if ((type & PDO_PARAM_LOB) == PDO_PARAM_LOB) {
+	if (PHP_VERSION_ID >= 80400 && (type & PDO_PARAM_LOB) == PDO_PARAM_LOB) {
 		prefix = "_binary";
+#if PHP_VERSION_ID >= 70200
 	} else if ((type & PDO_PARAM_STR_CHAR) != PDO_PARAM_STR_CHAR
 			&& (H->national_strings || (type & PDO_PARAM_STR_NATL) == PDO_PARAM_STR_NATL)) {
 		prefix = "N";
+#endif
 	}
 	DB(quote)(CONN(H), &text, &quoted);
 	zend_string *s = zend_string_concat2(prefix, strlen(prefix), (char *) quoted.ptr, quoted.len);
@@ -768,16 +798,18 @@ static bool set_autocommit(pdo_dbh_t *dbh)
 static bool dbh_set_attribute(pdo_dbh_t *dbh, zend_long attr, zval *val)
 {
 	connection *H = dbh->driver_data;
-	zend_long number;
 	bool on;
 
+#if PHP_VERSION_ID >= 70200
 	if (attr == PDO_ATTR_DEFAULT_STR_PARAM) {
+		zend_long number;
 		if (!pdo_get_long_param(&number, val)) {
 			return false;
 		}
 		H->national_strings = number == PDO_PARAM_STR_NATL;
 		return true;
 	}
+#endif
 
 	bool *field = NULL;
 	switch (attr) {
@@ -847,9 +879,11 @@ static int dbh_get_attribute(pdo_dbh_t *dbh, zend_long attr, zval *return_value)
 		case PDO_ATTR_AUTOCOMMIT:
 			FLAG(80400, dbh->auto_commit);
 			break;
+#if PHP_VERSION_ID >= 70200
 		case PDO_ATTR_DEFAULT_STR_PARAM:
 			ZVAL_LONG(return_value, H->national_strings ? PDO_PARAM_STR_NATL : PDO_PARAM_STR_CHAR);
 			break;
+#endif
 		case PDO_MYSQL_ATTR_USE_BUFFERED_QUERY:
 			FLAG(80300, H->buffered);
 			break;
@@ -864,9 +898,11 @@ static int dbh_get_attribute(pdo_dbh_t *dbh, zend_long attr, zval *return_value)
 			ZVAL_BOOL(return_value, H->fetch_table_names);
 			break;
 #endif
+#if PHP_VERSION_ID >= 70400
 		case PDO_MYSQL_ATTR_LOCAL_INFILE: /* phox: the host never hands files to the database */
 			ZVAL_FALSE(return_value);
 			break;
+#endif
 #if PHP_VERSION_ID >= 80100
 		case PDO_MYSQL_ATTR_LOCAL_INFILE_DIRECTORY:
 			ZVAL_NULL(return_value);
@@ -945,7 +981,7 @@ static int old_closer(pdo_dbh_t *dbh)
 	return 0;
 }
 
-static int old_preparer(pdo_dbh_t *dbh, const char *sql, size_t len, pdo_stmt_t *stmt, zval *options)
+static int old_preparer(pdo_dbh_t *dbh, const char *sql, sql_len_t len, pdo_stmt_t *stmt, zval *options)
 {
 	zend_string *s = zend_string_init(sql, len, 0);
 	bool ok = dbh_preparer(dbh, s, stmt, options);
@@ -953,7 +989,7 @@ static int old_preparer(pdo_dbh_t *dbh, const char *sql, size_t len, pdo_stmt_t 
 	return ok;
 }
 
-static zend_long old_doer(pdo_dbh_t *dbh, const char *sql, size_t len)
+static zend_long old_doer(pdo_dbh_t *dbh, const char *sql, sql_len_t len)
 {
 	zend_string *s = zend_string_init(sql, len, 0);
 	zend_long affected = dbh_doer(dbh, s);
@@ -961,7 +997,7 @@ static zend_long old_doer(pdo_dbh_t *dbh, const char *sql, size_t len)
 	return affected;
 }
 
-static int old_quoter(pdo_dbh_t *dbh, const char *text, size_t len, char **quoted, size_t *quoted_len, enum pdo_param_type type)
+static int old_quoter(pdo_dbh_t *dbh, const char *text, text_len_t len, char **quoted, text_len_t *quoted_len, enum pdo_param_type type)
 {
 	zend_string *s = zend_string_init(text, len, 0), *q = dbh_quoter(dbh, s, type);
 	*quoted = estrndup(ZSTR_VAL(q), ZSTR_LEN(q));
@@ -980,7 +1016,7 @@ static int old_set_attribute(pdo_dbh_t *dbh, zend_long attr, zval *val)
 	return dbh_set_attribute(dbh, attr, val);
 }
 
-static char *old_last_id(pdo_dbh_t *dbh, const char *name, size_t *len)
+static char *old_last_id(pdo_dbh_t *dbh, const char *name, id_len_t *len)
 {
 	zend_string *s = dbh_last_id(dbh, NULL);
 	char *id = estrndup(ZSTR_VAL(s), *len = ZSTR_LEN(s));
@@ -1002,7 +1038,7 @@ static int old_in_transaction(pdo_dbh_t *dbh) { return dbh_in_transaction(dbh); 
 #  define old_in_transaction NULL
 # endif
 
-static const struct pdo_dbh_methods dbh_methods = {
+static METHODS struct pdo_dbh_methods dbh_methods = {
 	old_closer,
 	old_preparer,
 	old_doer,
@@ -1017,10 +1053,12 @@ static const struct pdo_dbh_methods dbh_methods = {
 	old_check_liveness,
 	NULL, /* get_driver_methods */
 	dbh_persistent_shutdown,
+#if PHP_VERSION_ID >= 50400
 	old_in_transaction,
+#endif
 };
 #else
-static const struct pdo_dbh_methods dbh_methods = {
+static METHODS struct pdo_dbh_methods dbh_methods = {
 	dbh_closer,
 	dbh_preparer,
 	dbh_doer,
@@ -1116,14 +1154,16 @@ static int handle_factory(pdo_dbh_t *dbh, zval *options)
 
 	php_pdo_parse_data_source(dbh->data_source, dbh->data_source_len, vars, count);
 	dbh->driver_data = H;
+#if PHP_VERSION_ID >= 70200
 	dbh->skip_param_evt =
 		1 << PDO_PARAM_EVT_FREE | 1 << PDO_PARAM_EVT_EXEC_POST | 1 << PDO_PARAM_EVT_FETCH_PRE |
 		1 << PDO_PARAM_EVT_FETCH_POST | 1 << PDO_PARAM_EVT_NORMALIZE;
+	H->national_strings = pdo_attr_lval(options, PDO_ATTR_DEFAULT_STR_PARAM, 0) == PDO_PARAM_STR_NATL;
+#endif
 	dbh->alloc_own_columns = 1;
 	dbh->max_escaped_char_length = 2;
 	H->buffered = pdo_attr_lval(options, PDO_MYSQL_ATTR_USE_BUFFERED_QUERY, 1) != 0;
 	H->emulate_prepare = pdo_attr_lval(options, PDO_ATTR_EMULATE_PREPARES, 1) != 0;
-	H->national_strings = pdo_attr_lval(options, PDO_ATTR_DEFAULT_STR_PARAM, 0) == PDO_PARAM_STR_NATL;
 	H->native_numbers = !pdo_attr_lval(options, PDO_ATTR_STRINGIFY_FETCHES, dbh->stringify);
 
 	const char *user = dbh->username ? dbh->username : vars[3].optval;
@@ -1137,7 +1177,7 @@ static int handle_factory(pdo_dbh_t *dbh, zval *options)
 	return ok;
 }
 
-static const pdo_driver_t driver = { PDO_DRIVER_HEADER(mysql), handle_factory };
+static METHODS pdo_driver_t driver = { PDO_DRIVER_HEADER(mysql), handle_factory };
 
 /* ---- the extension ---- */
 

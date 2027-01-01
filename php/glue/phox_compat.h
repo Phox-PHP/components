@@ -4,9 +4,13 @@
 #ifndef PHOX_COMPAT_H
 #define PHOX_COMPAT_H
 #ifndef __ASSEMBLER__
+#include <dirent.h>
+#include <errno.h>
 #include <setjmp.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -47,6 +51,24 @@ char *mktemp(char *);
 int mkstemp(char *);
 int dup(int);
 int dup2(int, int);
+
+/* For PHP before 7.1. POSIX gave it up, as readdir() is just as safe. */
+static inline int readdir_r(DIR *dir, struct dirent *entry, struct dirent **result)
+{
+	int before = errno, error;
+	errno = 0;
+	*result = readdir(dir);
+	error = errno;
+	errno = before;
+	if (*result) {
+		memcpy(entry, *result, offsetof(struct dirent, d_name) + strlen((*result)->d_name) + 1);
+		*result = entry;
+	}
+	return error;
+}
+typedef off_t __off64_t;
+/* For PHP 5, whose own long got longer, see php/long64.py. */
+typedef long phox_c_long;
 #ifdef __cplusplus
 }
 #endif
