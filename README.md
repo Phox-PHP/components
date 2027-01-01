@@ -14,8 +14,8 @@ On x86-64 Linux with bison, Python 3 and the usual tools for C:
 
 ```sh
 toolchain/fetch.sh       # once: the compiler, nothing else needs the network
-curl/build.sh            # 20 seconds
-php/build.sh 7.4         # one minute
+curl/build.sh
+php/build.sh 7.4
 ./box.sh 7.4 /tmp/box    # puts the parts together, for phox --box /tmp/box
 ```
 
