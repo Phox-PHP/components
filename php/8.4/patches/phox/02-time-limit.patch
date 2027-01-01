@@ -1,0 +1,33 @@
+Let phox watch the time limit
+
+WASI has no timers and no signals. phox ends the instance when its time is up, and never allows
+more than the operator did.
+
+diff --git a/Zend/zend_execute_API.c b/Zend/zend_execute_API.c
+--- a/Zend/zend_execute_API.c
++++ b/Zend/zend_execute_API.c
+@@ -1445,6 +1445,12 @@ ZEND_API zend_result zend_eval_string_ex
+ 
+ static void zend_set_timeout_ex(zend_long seconds, bool reset_signals);
+ 
++#ifdef __wasi__
++/* PHOX: there are no timers or signals. The host watches the clock, and ends the
++ * instance when time is up. It never allows more than the operator did. */
++extern void phox_php_host_set_timeout(uint32_t seconds);
++#endif
++
+ ZEND_API ZEND_NORETURN void ZEND_FASTCALL zend_timeout(void) /* {{{ */
+ {
+ #if defined(PHP_WIN32)
+@@ -1581,7 +1587,10 @@ VOID CALLBACK tq_timer_cb(PVOID arg, BOO
+ 
+ static void zend_set_timeout_ex(zend_long seconds, bool reset_signals) /* {{{ */
+ {
+-#ifdef ZEND_WIN32
++#if defined(__wasi__) /* PHOX */
++	(void) reset_signals;
++	phox_php_host_set_timeout(seconds < 0 || seconds > INT32_MAX ? 0 : (uint32_t) seconds);
++#elif defined(ZEND_WIN32)
+ 	zend_executor_globals *eg;
+ 
+ 	if (!seconds) {

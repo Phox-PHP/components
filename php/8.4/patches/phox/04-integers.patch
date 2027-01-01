@@ -1,0 +1,17 @@
+Use 64-bit integers
+
+Pointers are 32 bits in a box, but PHP integers should be 64, as on every server today.
+
+diff --git a/Zend/zend_long.h b/Zend/zend_long.h
+--- a/Zend/zend_long.h
++++ b/Zend/zend_long.h
+@@ -23,7 +23,8 @@
+ #include <stdint.h>
+ 
+ /* This is the heart of the whole int64 enablement in zval. */
+-#if defined(__x86_64__) || defined(__LP64__) || defined(_LP64) || defined(_WIN64)
++/* PHOX: wasm32 has 64-bit registers, so PHP integers are 64 bits, as on x32. */
++#if defined(__x86_64__) || defined(__LP64__) || defined(_LP64) || defined(_WIN64) || defined(__wasm32__)
+ # define ZEND_ENABLE_ZVAL_LONG64 1
+ #endif
+ 

@@ -1,0 +1,21 @@
+Accept that sockets cannot peek
+
+PHP peeks at a socket to see whether the other side is gone. WASI cannot do that, which does not
+mean that the connection is broken. The next read notices it.
+
+diff --git a/main/streams/xp_socket.c b/main/streams/xp_socket.c
+--- a/main/streams/xp_socket.c
++++ b/main/streams/xp_socket.c
+@@ -380,6 +380,12 @@ static int php_sockop_set_option(php_str
+ 						alive = 0;
+ 					} else if (0 > ret) {
+ 						int err = php_socket_errno();
++#ifdef __wasi__
++						/* PHOX: wasi-libc cannot peek. The next read will notice a dead peer. */
++						if (err == EOPNOTSUPP) {
++							err = EWOULDBLOCK;
++						}
++#endif
+ 						if (err != EWOULDBLOCK && err != EMSGSIZE && err != EAGAIN) {
+ 							/* there was an unrecoverable error */
+ 							alive = 0;
