@@ -1,6 +1,7 @@
 Use 64-bit integers
 
-Pointers are 32 bits in a box, but PHP integers should be 64, as on every server today.
+Pointers are 32 bits in a box, but PHP integers should be 64, as on every server today. PHP's date
+library decides that for itself, and would stop in 2038.
 
 diff --git a/Zend/zend_long.h b/Zend/zend_long.h
 --- a/Zend/zend_long.h
@@ -15,3 +16,16 @@ diff --git a/Zend/zend_long.h b/Zend/zend_long.h
  # define ZEND_ENABLE_ZVAL_LONG64 1
  #endif
  
+diff --git a/ext/date/lib/timelib.h b/ext/date/lib/timelib.h
+--- a/ext/date/lib/timelib.h
++++ b/ext/date/lib/timelib.h
+@@ -109,7 +109,8 @@ typedef unsigned __int64  uint64_t;
+ # endif
+ #endif
+ 
+-#if (defined(__x86_64__) || defined(__LP64__) || defined(_LP64) || defined(_WIN64)) && !defined(TIMELIB_FORCE_LONG32)
++/* PHOX: for PHP integers of 64 bits */
++#if (defined(__x86_64__) || defined(__LP64__) || defined(_LP64) || defined(_WIN64) || defined(__wasm32__)) && !defined(TIMELIB_FORCE_LONG32)
+ typedef int64_t timelib_long;
+ typedef uint64_t timelib_ulong;
+ # define TIMELIB_LONG_MAX INT64_MAX
