@@ -48,7 +48,7 @@ step_configure() {
   # Answers that configure cannot find out while cross-compiling:
   export php_cv_shm_mmap_anon=yes     # opcache's "shared" memory is a plain allocation here
   export ac_cv_header_ucontext_h=yes  # toolchain/include/ucontext.h, see there
-  export PKG_CONFIG_LIBDIR="$CURL/lib/pkgconfig" PKG_CONFIG_PATH=
+  export PKG_CONFIG_LIBDIR=../../curl/install/lib/pkgconfig PKG_CONFIG_PATH=
   local more=()
   at_least 8.0 || more+=(--enable-json) # a choice, back then
   quiet "$W/configure.log" ../src/configure --host=wasm32-wasi --build=x86_64-pc-linux-gnu \

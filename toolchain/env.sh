@@ -1,6 +1,7 @@
 # Settings that all components are built with. Source it.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/toolchain/versions.sh"
+export LC_ALL=C             # or the order of files would depend on your language
 TOOLS="$ROOT/.build/tools"   # what fetch.sh downloads
 WORK="$ROOT/.build/work"     # where components are compiled
 OUT="$ROOT/.build/out"       # the results, a directory for each component
