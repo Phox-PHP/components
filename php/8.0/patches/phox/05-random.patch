@@ -1,0 +1,48 @@
+Ask phox for random numbers every time
+
+All instances start from the same snapshot. Random numbers must never come from a state that is
+inside of it, or every request would get the same ones.
+
+diff --git a/ext/standard/lcg.c b/ext/standard/lcg.c
+--- a/ext/standard/lcg.c
++++ b/ext/standard/lcg.c
+@@ -30,7 +30,10 @@
+ #ifdef ZTS
+ int lcg_globals_id;
+ #else
+-static php_lcg_globals lcg_globals;
++# ifndef __wasi__ /* PHOX: phox_sapi.c has to forget this before the snapshot */
++static
++# endif
++php_lcg_globals lcg_globals;
+ #endif
+ 
+ #ifdef PHP_WIN32
+@@ -73,6 +76,15 @@ static void lcg_seed(void) /* {{{ */
+ {
+ 	struct timeval tv;
+ 
++#ifdef __wasi__
++	/* PHOX: the time is easy to guess, and there are no process numbers to add to it. */
++	(void) tv;
++	LCG(s1) = 1 + arc4random_uniform(2147483562);
++	LCG(s2) = 1 + arc4random_uniform(2147483398);
++	LCG(seeded) = 1;
++	return;
++#endif
++
+ 	if (gettimeofday(&tv, NULL) == 0) {
+ 		LCG(s1) = tv.tv_sec ^ (tv.tv_usec<<11);
+ 	} else {
+diff --git a/ext/standard/random.c b/ext/standard/random.c
+--- a/ext/standard/random.c
++++ b/ext/standard/random.c
+@@ -111,7 +111,7 @@ PHPAPI int php_random_bytes(void *bytes,
+ 		}
+ 		return FAILURE;
+ 	}
+-#elif HAVE_DECL_ARC4RANDOM_BUF && ((defined(__OpenBSD__) && OpenBSD >= 201405) || (defined(__NetBSD__) && __NetBSD_Version__ >= 700000001) || defined(__APPLE__))
++#elif HAVE_DECL_ARC4RANDOM_BUF && ((defined(__OpenBSD__) && OpenBSD >= 201405) || (defined(__NetBSD__) && __NetBSD_Version__ >= 700000001) || defined(__APPLE__) || defined(__wasi__) /* PHOX: asks the host every time */)
+ 	arc4random_buf(bytes, size);
+ #else
+ 	size_t read_bytes = 0;

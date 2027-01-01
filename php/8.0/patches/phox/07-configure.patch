@@ -1,0 +1,17 @@
+Let configure accept opcache's shared memory
+
+It can only try that on the system that PHP is for, and otherwise says no.
+In a box, "shared" memory is a plain allocation.
+
+diff --git a/configure b/configure
+--- a/configure
++++ b/configure
+@@ -54083,7 +54083,7 @@ printf "%s\n" "$have_shm_ipc" >&6; }
+ printf %s "checking for mmap() using MAP_ANON shared memory support... " >&6; }
+   if test "$cross_compiling" = yes
+ then :
+-  have_shm_mmap_anon=no
++  have_shm_mmap_anon=yes # PHOX
+ else $as_nop
+   cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+ /* end confdefs.h.  */

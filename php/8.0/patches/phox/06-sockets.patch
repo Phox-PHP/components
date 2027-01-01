@@ -1,0 +1,34 @@
+Accept that sockets cannot peek
+
+PHP peeks at a socket to see whether the other side is gone. WASI cannot do that, which does not
+mean that the connection is broken. The next read notices it.
+
+diff --git a/main/network.c b/main/network.c
+--- a/main/network.c
++++ b/main/network.c
+@@ -866,7 +866,9 @@ php_socket_t php_network_connect_socket_
+ 						php_error_docref(NULL, E_WARNING, "Invalid IP Address: %s", bindto);
+ 						goto skip_bind;
+ 					}
++#ifndef __wasi__ /* PHOX: it has no padding there */
+ 					memset(&(in4->sin_zero), 0, sizeof(in4->sin_zero));
++#endif
+ 				}
+ #if HAVE_IPV6 && HAVE_INET_PTON
+ 				 else { /* IPV6 */
+diff --git a/main/streams/xp_socket.c b/main/streams/xp_socket.c
+--- a/main/streams/xp_socket.c
++++ b/main/streams/xp_socket.c
+@@ -346,6 +346,12 @@ static int php_sockop_set_option(php_str
+ 
+ 					ret = recv(sock->socket, &buf, sizeof(buf), MSG_PEEK);
+ 					err = php_socket_errno();
++#ifdef __wasi__
++					/* PHOX: wasi-libc cannot peek. The next read will notice a dead peer. */
++					if (err == EOPNOTSUPP) {
++						err = EWOULDBLOCK;
++					}
++#endif
+ 					if (0 == ret || /* the counterpart did properly shutdown*/
+ 						(0 > ret && err != EWOULDBLOCK && err != EAGAIN && err != EMSGSIZE)) { /* there was an unrecoverable error */
+ 						alive = 0;
