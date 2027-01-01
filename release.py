@@ -55,11 +55,13 @@ def pack(name):
     """The component's files for a box, and the licences that they have to come with."""
     version = components()[name]
     directory = name.replace("-", "/", 1)
-    licences = ROOT / ("toolchain/licences" if name == "libc" else f"{directory}/src")
-    texts = [f for f in licences.rglob("*") if re.match(r"LICEN[CS]E|COPYING|README\.REDIST\.BINS", f.name) and f.is_file()]
+    sources = {"toolchain/licences": ""} if name == "libc" else {f"{directory}/src": "", f"{directory}/opcache": "ext/opcache/"}
+    licence = re.compile(r"LICEN[CS]E|COPYING|COPYRIGHT|README\.REDIST\.BINS")
+    texts = {f"licences/{name}/{place}{f.relative_to(ROOT / source)}": f.read_bytes() for source, place in sources.items()
+             for f in (ROOT / source).rglob("*") if licence.match(f.name) and f.is_file()}
     files = {f.name: f.read_bytes() for f in (ROOT / ".build/out" / name).glob("*.so")}
     assert files and texts, name
-    files |= {f"licences/{name}/{f.relative_to(licences)}": f.read_bytes() for f in texts}
+    files |= texts
     files[f"licences/{name}/SOURCE"] = f"{REPO}/tree/{commit()}\n".encode()
     files["licences/phox/LICENSE"] = (ROOT / "LICENSE").read_bytes()
 
