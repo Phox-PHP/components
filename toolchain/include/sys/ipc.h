@@ -1,0 +1,1 @@
+/* opcache includes this before it knows that it will not need it. */

@@ -10,6 +10,7 @@
 #include "ext/pdo/php_pdo_driver.h"
 #include "zend_exceptions.h"
 #include "bindings/php.h"
+#include "pdo_compat.h"
 
 /* In the order that mysqlnd gives them, as the numbers are public. */
 #define PDO_USE_MYSQLND 1
@@ -18,6 +19,9 @@ enum {
 	PDO_MYSQL_ATTR_LOCAL_INFILE,
 	PDO_MYSQL_ATTR_INIT_COMMAND,
 	PDO_MYSQL_ATTR_COMPRESS,
+#if PHP_VERSION_ID < 80500
+	PDO_MYSQL_ATTR_DIRECT_QUERY,
+#endif
 	PDO_MYSQL_ATTR_FOUND_ROWS,
 	PDO_MYSQL_ATTR_IGNORE_SPACE,
 	PDO_MYSQL_ATTR_SSL_KEY,
@@ -28,14 +32,26 @@ enum {
 	PDO_MYSQL_ATTR_SERVER_PUBLIC_KEY,
 	PDO_MYSQL_ATTR_MULTI_STATEMENTS,
 	PDO_MYSQL_ATTR_SSL_VERIFY_SERVER_CERT,
+#if PHP_VERSION_ID >= 80100
 	PDO_MYSQL_ATTR_LOCAL_INFILE_DIRECTORY,
+#endif
 };
-#include "ext/pdo_mysql/pdo_mysql_arginfo.h"
+#if PHP_VERSION_ID >= 80400
+# include "ext/pdo_mysql/pdo_mysql_arginfo.h"
+#endif
 
 /* Apps look for "mysqlnd" in here to find out what the driver can do. */
 #define CLIENT_VERSION "mysqlnd " PHP_VERSION
 
+#if PHP_VERSION_ID >= 80400
 extern int pdo_mysql_scanner(pdo_scanner_t *s); /* ext/pdo_mysql/mysql_sql_parser.c */
+#endif
+
+#if PHP_VERSION_ID >= 80500
+# define ATTRIBUTE(name) "Pdo\\Mysql::ATTR_" name
+#else
+# define ATTRIBUTE(name) "PDO::MYSQL_ATTR_" name
+#endif
 
 typedef phox_php_database_bytes_t bytes_t;
 typedef phox_php_database_error_t error_t;
@@ -99,11 +115,11 @@ static uint32_t fail(pdo_dbh_t *dbh, pdo_stmt_t *stmt, error_t *e)
 	size_t len = e->message.len;
 
 	if (e->code == 2014) {
-		message = H->unread
+		message = H->unread || PHP_VERSION_ID < 80000
 			? "Cannot execute queries while other unbuffered queries are active.  "
 			  "Consider using PDOStatement::fetchAll().  Alternatively, if your code "
 			  "is only ever going to run against mysql, you may enable query "
-			  "buffering by setting the Pdo\\Mysql::ATTR_USE_BUFFERED_QUERY attribute."
+			  "buffering by setting the " ATTRIBUTE("USE_BUFFERED_QUERY") " attribute."
 			: "Cannot execute queries while there are pending result sets. "
 			  "Consider unsetting the previous PDOStatement or calling "
 			  "PDOStatement::closeCursor()";
@@ -121,6 +137,17 @@ static uint32_t fail(pdo_dbh_t *dbh, pdo_stmt_t *stmt, error_t *e)
 		pdo_throw_exception(f->code, f->message, state);
 	}
 	return f->code;
+}
+
+/* An error that does not come from the server. */
+static uint32_t refuse(pdo_dbh_t *dbh, pdo_stmt_t *stmt, uint32_t code, const char *message)
+{
+	error_t e = { .code = code };
+
+	php_string_dup(&e.sqlstate, "HY000");
+	e.message.len = strlen(message);
+	e.message.ptr = (uint8_t *) strdup(message);
+	return fail(dbh, stmt, &e);
 }
 
 static void no_failure(pdo_dbh_t *dbh, failure *f)
@@ -224,7 +251,9 @@ static bool fetch_page(pdo_stmt_t *stmt)
 	if (!r) {
 		abort();
 	}
-	if (!DB(fetch)(CONN(S->H), S->H->native_numbers, &r->page, &e)) {
+	/* Older versions always get text, unless the server prepared the statement. */
+	bool native_numbers = PHP_VERSION_ID >= 80100 ? S->H->native_numbers : S->prepared;
+	if (!DB(fetch)(CONN(S->H), native_numbers, &r->page, &e)) {
 		free(r);
 		S->complete = true;
 		S->H->unread = false;
@@ -308,6 +337,10 @@ static int stmt_execute(pdo_stmt_t *stmt)
 	free_result(stmt);
 	S->done = false;
 	if (S->prepared) {
+		if (PHP_VERSION_ID < 80100 && !stmt->bound_params && S->num_params) {
+			refuse(stmt->dbh, stmt, 2031, "No data supplied for parameters in prepared statement");
+			return 0;
+		}
 		if ((stmt->bound_params ? zend_hash_num_elements(stmt->bound_params) : 0) < S->num_params) {
 			strcpy(stmt->error_code, "HY093");
 			return 0;
@@ -339,7 +372,11 @@ static int stmt_execute(pdo_stmt_t *stmt)
 		ok = DB(execute)(CONN(H), S->id, &list, &o, &e);
 		efree(list.ptr);
 	} else {
+#if PHP_VERSION_ID >= 80100
 		bytes_t sql = bytes_of(stmt->active_query_string);
+#else
+		bytes_t sql = { (uint8_t *) stmt->active_query_string, stmt->active_query_stringlen };
+#endif
 		ok = DB(query)(CONN(H), &sql, &o, &e);
 	}
 	if (!ok) {
@@ -359,7 +396,11 @@ static int stmt_next_rowset(pdo_stmt_t *stmt)
 	if (S->H->owner == S && !DB(next_result)(CONN(S->H), &next, &e)) {
 		fail(stmt->dbh, stmt, &e);
 	} else if (S->H->owner == S && next.is_some) {
-		return take_outcome(stmt, &next.val);
+		bool ok = take_outcome(stmt, &next.val);
+		/* A CALL ends with a result of its own. Older versions keep that to themselves. */
+		if (PHP_VERSION_ID >= 80000 || !S->prepared || next.val.tag == PHOX_PHP_DATABASE_OUTCOME_ROWS) {
+			return ok;
+		}
 	}
 	S->done = true;
 	return 0;
@@ -437,10 +478,14 @@ static int stmt_describe(pdo_stmt_t *stmt, int colno)
 		}
 		cols[i].precision = c->decimals;
 		cols[i].maxlen = c->length;
+#if PHP_VERSION_ID < 80100
+		cols[i].param_type = S->prepared ? PDO_PARAM_ZVAL : PDO_PARAM_STR;
+#endif
 	}
 	return 1;
 }
 
+#if PHP_VERSION_ID >= 80100
 static int stmt_get_col(pdo_stmt_t *stmt, int colno, zval *result, enum pdo_param_type *type)
 {
 	statement *S = stmt->driver_data;
@@ -451,6 +496,27 @@ static int stmt_get_col(pdo_stmt_t *stmt, int colno, zval *result, enum pdo_para
 	ZVAL_COPY(result, &S->row[colno]);
 	return 1;
 }
+#else
+/* stmt_describe() has told PDO whether it gets a zval or the bytes of a string. */
+static int stmt_get_col(pdo_stmt_t *stmt, int colno, char **ptr, size_t *len, int *caller_frees)
+{
+	statement *S = stmt->driver_data;
+
+	if (!S->row || colno >= (int) S->columns.len) {
+		return 0;
+	}
+	zval *z = &S->row[colno];
+	if (S->prepared) {
+		Z_TRY_ADDREF_P(z);
+		*ptr = (char *) z;
+		*len = sizeof(*z);
+	} else if (Z_TYPE_P(z) == IS_STRING) {
+		*ptr = Z_STRVAL_P(z);
+		*len = Z_STRLEN_P(z);
+	}
+	return 1;
+}
+#endif
 
 static int stmt_param_hook(pdo_stmt_t *stmt, struct pdo_bound_param_data *param, enum pdo_param_event event)
 {
@@ -716,11 +782,16 @@ static bool dbh_set_attribute(pdo_dbh_t *dbh, zend_long attr, zval *val)
 	bool *field = NULL;
 	switch (attr) {
 		case PDO_ATTR_AUTOCOMMIT:
+#if PHP_VERSION_ID >= 80100 /* Before, PDO does this by itself. */
 		case PDO_ATTR_STRINGIFY_FETCHES:
+#endif
 			break;
 		case PDO_MYSQL_ATTR_USE_BUFFERED_QUERY:
 			field = &H->buffered;
 			break;
+#if PHP_VERSION_ID < 80500
+		case PDO_MYSQL_ATTR_DIRECT_QUERY:
+#endif
 		case PDO_ATTR_EMULATE_PREPARES:
 			field = &H->emulate_prepare;
 			break;
@@ -746,6 +817,8 @@ static bool dbh_set_attribute(pdo_dbh_t *dbh, zend_long attr, zval *val)
 
 static int dbh_get_attribute(pdo_dbh_t *dbh, zend_long attr, zval *return_value)
 {
+	/* These were numbers once. */
+#define FLAG(since, on) if (PHP_VERSION_ID >= since) { ZVAL_BOOL(return_value, on); } else { ZVAL_LONG(return_value, on); }
 	connection *H = dbh->driver_data;
 	php_string_t version;
 	bytes_t info;
@@ -772,26 +845,33 @@ static int dbh_get_attribute(pdo_dbh_t *dbh, zend_long attr, zval *return_value)
 			phox_php_database_bytes_free(&info);
 			break;
 		case PDO_ATTR_AUTOCOMMIT:
-			ZVAL_BOOL(return_value, dbh->auto_commit);
+			FLAG(80400, dbh->auto_commit);
 			break;
 		case PDO_ATTR_DEFAULT_STR_PARAM:
 			ZVAL_LONG(return_value, H->national_strings ? PDO_PARAM_STR_NATL : PDO_PARAM_STR_CHAR);
 			break;
 		case PDO_MYSQL_ATTR_USE_BUFFERED_QUERY:
-			ZVAL_BOOL(return_value, H->buffered);
+			FLAG(80300, H->buffered);
 			break;
+#if PHP_VERSION_ID < 80500
+		case PDO_MYSQL_ATTR_DIRECT_QUERY:
+#endif
 		case PDO_ATTR_EMULATE_PREPARES:
-			ZVAL_BOOL(return_value, H->emulate_prepare);
+			FLAG(80400, H->emulate_prepare);
 			break;
+#if PHP_VERSION_ID >= 80400
 		case PDO_ATTR_FETCH_TABLE_NAMES:
 			ZVAL_BOOL(return_value, H->fetch_table_names);
 			break;
+#endif
 		case PDO_MYSQL_ATTR_LOCAL_INFILE: /* phox: the host never hands files to the database */
 			ZVAL_FALSE(return_value);
 			break;
+#if PHP_VERSION_ID >= 80100
 		case PDO_MYSQL_ATTR_LOCAL_INFILE_DIRECTORY:
 			ZVAL_NULL(return_value);
 			break;
+#endif
 		default:
 			return 0;
 	}
@@ -843,6 +923,7 @@ static void dbh_persistent_shutdown(pdo_dbh_t *dbh)
 	}
 }
 
+#if PHP_VERSION_ID >= 80000
 static bool dbh_in_transaction(pdo_dbh_t *dbh)
 {
 	connection *H = dbh->driver_data;
@@ -853,7 +934,92 @@ static bool dbh_in_transaction(pdo_dbh_t *dbh)
 	}
 	return status.in_transaction;
 }
+#endif
 
+#if PHP_VERSION_ID < 80100
+/* ---- the same methods in PDO's old contract ---- */
+
+static int old_closer(pdo_dbh_t *dbh)
+{
+	dbh_closer(dbh);
+	return 0;
+}
+
+static int old_preparer(pdo_dbh_t *dbh, const char *sql, size_t len, pdo_stmt_t *stmt, zval *options)
+{
+	zend_string *s = zend_string_init(sql, len, 0);
+	bool ok = dbh_preparer(dbh, s, stmt, options);
+	zend_string_release(s);
+	return ok;
+}
+
+static zend_long old_doer(pdo_dbh_t *dbh, const char *sql, size_t len)
+{
+	zend_string *s = zend_string_init(sql, len, 0);
+	zend_long affected = dbh_doer(dbh, s);
+	zend_string_release(s);
+	return affected;
+}
+
+static int old_quoter(pdo_dbh_t *dbh, const char *text, size_t len, char **quoted, size_t *quoted_len, enum pdo_param_type type)
+{
+	zend_string *s = zend_string_init(text, len, 0), *q = dbh_quoter(dbh, s, type);
+	*quoted = estrndup(ZSTR_VAL(q), ZSTR_LEN(q));
+	*quoted_len = ZSTR_LEN(q);
+	zend_string_release(s);
+	zend_string_release(q);
+	return 1;
+}
+
+static int old_begin(pdo_dbh_t *dbh) { return dbh_begin(dbh); }
+static int old_commit(pdo_dbh_t *dbh) { return dbh_commit(dbh); }
+static int old_rollback(pdo_dbh_t *dbh) { return dbh_rollback(dbh); }
+
+static int old_set_attribute(pdo_dbh_t *dbh, zend_long attr, zval *val)
+{
+	return dbh_set_attribute(dbh, attr, val);
+}
+
+static char *old_last_id(pdo_dbh_t *dbh, const char *name, size_t *len)
+{
+	zend_string *s = dbh_last_id(dbh, NULL);
+	char *id = estrndup(ZSTR_VAL(s), *len = ZSTR_LEN(s));
+	zend_string_release(s);
+	return id;
+}
+
+static int old_fetch_error(pdo_dbh_t *dbh, pdo_stmt_t *stmt, zval *info)
+{
+	dbh_fetch_error(dbh, stmt, info);
+	return 1;
+}
+
+static int old_check_liveness(pdo_dbh_t *dbh) { return dbh_check_liveness(dbh); }
+# if PHP_VERSION_ID >= 80000
+static int old_in_transaction(pdo_dbh_t *dbh) { return dbh_in_transaction(dbh); }
+# else
+/* PDO keeps track of transactions by itself. */
+#  define old_in_transaction NULL
+# endif
+
+static const struct pdo_dbh_methods dbh_methods = {
+	old_closer,
+	old_preparer,
+	old_doer,
+	old_quoter,
+	old_begin,
+	old_commit,
+	old_rollback,
+	old_set_attribute,
+	old_last_id,
+	old_fetch_error,
+	dbh_get_attribute,
+	old_check_liveness,
+	NULL, /* get_driver_methods */
+	dbh_persistent_shutdown,
+	old_in_transaction,
+};
+#else
 static const struct pdo_dbh_methods dbh_methods = {
 	dbh_closer,
 	dbh_preparer,
@@ -871,8 +1037,11 @@ static const struct pdo_dbh_methods dbh_methods = {
 	dbh_persistent_shutdown,
 	dbh_in_transaction,
 	NULL, /* get_gc */
+#if PHP_VERSION_ID >= 80400
 	pdo_mysql_scanner,
+#endif
 };
+#endif
 
 static phox_php_database_option_bytes_t optional(const char *s)
 {
@@ -890,12 +1059,7 @@ static bool connect_to(pdo_dbh_t *dbh, zval *options, const char *name, const ch
 		if (s) {
 			zend_string_release(s);
 			/* phox: PHP cannot encrypt a connection it does not have. Do not let it believe so. */
-			static const char message[] = "The host sets up encryption, not Pdo\\Mysql::ATTR_SSL_*";
-			php_string_dup(&e.sqlstate, "HY000");
-			e.code = 2026;
-			e.message.len = strlen(message);
-			e.message.ptr = (uint8_t *) strdup(message);
-			fail(dbh, NULL, &e);
+			refuse(dbh, NULL, 2026, "The host sets up encryption, not " ATTRIBUTE("SSL_*"));
 			return false;
 		}
 	}
@@ -977,6 +1141,7 @@ static const pdo_driver_t driver = { PDO_DRIVER_HEADER(mysql), handle_factory };
 
 /* ---- the extension ---- */
 
+#if PHP_VERSION_ID >= 80400
 PHP_METHOD(Pdo_Mysql, getWarningCount)
 {
 	pdo_dbh_t *dbh;
@@ -988,15 +1153,21 @@ PHP_METHOD(Pdo_Mysql, getWarningCount)
 	DB(status)(CONN((connection *) dbh->driver_data), &status);
 	RETURN_LONG(status.warnings);
 }
+#endif
 
 static PHP_MINIT_FUNCTION(pdo_mysql)
 {
-#define ALIAS(name, value) REGISTER_PDO_CLASS_CONST_LONG_DEPRECATED_ALIAS_85(name, "MYSQL_", "Pdo\\Mysql::", value)
+#if PHP_VERSION_ID >= 80500
+# define ALIAS(name, value) REGISTER_PDO_CLASS_CONST_LONG_DEPRECATED_ALIAS_85(name, "MYSQL_", "Pdo\\Mysql::", value)
+# define PDO_MYSQL_ATTR_DIRECT_QUERY PDO_ATTR_EMULATE_PREPARES
+#else
+# define ALIAS(name, value) REGISTER_PDO_CLASS_CONST_LONG("MYSQL_" name, (zend_long) value)
+#endif
 	ALIAS("ATTR_USE_BUFFERED_QUERY", PDO_MYSQL_ATTR_USE_BUFFERED_QUERY);
 	ALIAS("ATTR_LOCAL_INFILE", PDO_MYSQL_ATTR_LOCAL_INFILE);
 	ALIAS("ATTR_INIT_COMMAND", PDO_MYSQL_ATTR_INIT_COMMAND);
 	ALIAS("ATTR_COMPRESS", PDO_MYSQL_ATTR_COMPRESS);
-	ALIAS("ATTR_DIRECT_QUERY", PDO_ATTR_EMULATE_PREPARES);
+	ALIAS("ATTR_DIRECT_QUERY", PDO_MYSQL_ATTR_DIRECT_QUERY);
 	ALIAS("ATTR_FOUND_ROWS", PDO_MYSQL_ATTR_FOUND_ROWS);
 	ALIAS("ATTR_IGNORE_SPACE", PDO_MYSQL_ATTR_IGNORE_SPACE);
 	ALIAS("ATTR_SSL_KEY", PDO_MYSQL_ATTR_SSL_KEY);
@@ -1007,14 +1178,20 @@ static PHP_MINIT_FUNCTION(pdo_mysql)
 	ALIAS("ATTR_SERVER_PUBLIC_KEY", PDO_MYSQL_ATTR_SERVER_PUBLIC_KEY);
 	ALIAS("ATTR_MULTI_STATEMENTS", PDO_MYSQL_ATTR_MULTI_STATEMENTS);
 	ALIAS("ATTR_SSL_VERIFY_SERVER_CERT", PDO_MYSQL_ATTR_SSL_VERIFY_SERVER_CERT);
+#if PHP_VERSION_ID >= 80100
 	ALIAS("ATTR_LOCAL_INFILE_DIRECTORY", PDO_MYSQL_ATTR_LOCAL_INFILE_DIRECTORY);
+#endif
 
+#if PHP_VERSION_ID >= 80400
 	zend_class_entry *ce = register_class_Pdo_Mysql(php_pdo_get_dbh_ce());
 	ce->create_object = pdo_dbh_new;
 	if (php_pdo_register_driver(&driver) == FAILURE) {
 		return FAILURE;
 	}
 	return php_pdo_register_driver_specific_ce(&driver, ce);
+#else
+	return php_pdo_register_driver(&driver);
+#endif
 }
 
 static PHP_MSHUTDOWN_FUNCTION(pdo_mysql)

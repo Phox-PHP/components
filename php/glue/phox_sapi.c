@@ -12,12 +12,21 @@
 #include "php_main.h"
 #include "php_variables.h"
 #include "zend_stream.h"
+#include "zend_extensions.h"
 #include "ext/opcache/ZendAccelerator.h"
 #include <wasi/libc-environ.h>
 #include <wasi/libc.h>
 #include <wasi/wasip2.h>
 #include "bindings/php.h"
 #include "bindings/resume.h"
+
+#if PHP_VERSION_ID < 80000
+typedef int zend_result;
+#endif
+#if PHP_VERSION_ID < 80200
+# include "ext/standard/php_lcg.h"
+extern php_lcg_globals lcg_globals;
+#endif
 
 static php_request_t *current;
 static size_t body_read;
@@ -118,12 +127,16 @@ static void phox_register_variables(zval *vars)
 	for (size_t i = 0; i < current->server.len; i++) {
 		const phox_php_types_field_t *f = &current->server.ptr[i];
 		char *name = bytes_dup(f->name.ptr, f->name.len);
-		php_register_variable_safe(name, (const char *) f->value.ptr, f->value.len, vars);
+		php_register_variable_safe(name, (char *) f->value.ptr, f->value.len, vars);
 		free(name);
 	}
 }
 
+#if PHP_VERSION_ID < 80000
+static void phox_log(char *message, int type)
+#else
 static void phox_log(const char *message, int type)
+#endif
 {
 	php_list_u8_t m = { (uint8_t *) message, strlen(message) };
 	phox_php_host_log(&m);
@@ -131,9 +144,30 @@ static void phox_log(const char *message, int type)
 
 extern zend_module_entry phox_pdo_mysql_module;
 
+#if PHP_VERSION_ID < 80500
+/* opcache is not a part of PHP yet, but an extension of the engine. Those normally come as a file
+ * that php.ini names. A module's start is the last moment to add one. */
+extern zend_extension zend_extension_entry;
+static zend_result (*pdo_mysql_startup)(INIT_FUNC_ARGS);
+
+static zend_result add_opcache(INIT_FUNC_ARGS)
+{
+	zend_register_extension(&zend_extension_entry, NULL);
+	return pdo_mysql_startup(INIT_FUNC_ARGS_PASSTHRU);
+}
+#endif
+
 static int phox_startup(sapi_module_struct *module)
 {
+#if PHP_VERSION_ID < 80500
+	pdo_mysql_startup = phox_pdo_mysql_module.module_startup_func;
+	phox_pdo_mysql_module.module_startup_func = add_opcache;
+#endif
+#if PHP_VERSION_ID < 80200
+	return php_module_startup(module, &phox_pdo_mysql_module, 1);
+#else
 	return php_module_startup(module, &phox_pdo_mysql_module);
+#endif
 }
 
 static sapi_module_struct phox_module = {
@@ -199,6 +233,8 @@ void exports_php_handle(php_request_t *req, php_list_string_t *changed, php_resp
 	if (!resumed) {
 		phox_resume();
 	}
+	/* libc only does this by itself in getenv(), and PHP also looks at `environ`. */
+	__wasilibc_ensure_environ();
 	char *method = bytes_dup(req->method.ptr, req->method.len);
 	char *uri = bytes_dup(req->uri.ptr, req->uri.len);
 	char *query = bytes_dup(req->query.ptr, req->query.len);
@@ -229,14 +265,22 @@ void exports_php_handle(php_request_t *req, php_list_string_t *changed, php_resp
 		if (php_request_startup() == SUCCESS) {
 			for (size_t i = 0; i < changed->len; i++) {
 				zend_string *path = zend_string_init((char *) changed->ptr[i].ptr, changed->ptr[i].len, 0);
+#if PHP_VERSION_ID < 80100
+				zend_accel_invalidate(ZSTR_VAL(path), ZSTR_LEN(path), true);
+#else
 				zend_accel_invalidate(path, true);
+#endif
 				zend_string_release(path);
 			}
 			zend_file_handle file;
 			zend_stream_init_filename(&file, script);
+#if PHP_VERSION_ID < 80100
+			php_execute_script(&file); /* and it closes the file */
+#else
 			file.primary_script = 1;
 			php_execute_script(&file);
 			zend_destroy_file_handle(&file);
+#endif
 		}
 	} zend_catch {
 	} zend_end_try();
@@ -286,5 +330,10 @@ void exports_php_seal(void)
 	__wasilibc_reset_preopens();
 	/* The environment is empty until now. Real requests read their own. */
 	__wasilibc_deinitialize_environ();
+#if PHP_VERSION_ID < 80200
+	/* All random numbers that need not be secure come from this, and every request starts with
+	 * what is in the snapshot. Newer versions forget it after each request. */
+	lcg_globals.seeded = 0;
+#endif
 	resumed = false;
 }

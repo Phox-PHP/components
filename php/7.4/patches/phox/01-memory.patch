@@ -1,0 +1,51 @@
+Get memory from malloc instead of mmap
+
+WASI has no mmap(). Its emulation uses malloc() and cannot give back a part of a mapping, which
+is how PHP aligns its memory chunks. malloc can align them itself.
+
+diff --git a/Zend/zend_alloc.c b/Zend/zend_alloc.c
+--- a/Zend/zend_alloc.c
++++ b/Zend/zend_alloc.c
+@@ -516,6 +516,12 @@ static void *zend_mm_mmap(size_t size)
+ 
+ static void zend_mm_munmap(void *addr, size_t size)
+ {
++#ifdef __wasi__
++	/* PHOX: see zend_mm_chunk_alloc_int(). */
++	(void) size;
++	free(addr);
++	return;
++#endif
+ #ifdef _WIN32
+ 	if (VirtualFree(addr, 0, MEM_RELEASE) == 0) {
+ #if ZEND_MM_ERROR
+@@ -695,6 +701,11 @@ static zend_always_inline int zend_mm_bitset_is_free_range(zend_mm_bitset *bitse
+ 
+ static void *zend_mm_chunk_alloc_int(size_t size, size_t alignment)
+ {
++#ifdef __wasi__
++	/* PHOX: mmap() is emulated with malloc() here. It cannot give up a part of a
++	 * mapping, which is how the code below gets its alignment. */
++	return aligned_alloc(alignment, size);
++#endif
+ 	void *ptr = zend_mm_mmap(size);
+ 
+ 	if (ptr == NULL) {
+@@ -777,7 +788,7 @@ static int zend_mm_chunk_truncate(zend_mm_heap *heap, void *addr, size_t old_siz
+ 		}
+ 	}
+ #endif
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__) /* PHOX: no partial unmapping */
+ 	zend_mm_munmap((char*)addr + new_size, old_size - new_size);
+ 	return 1;
+ #else
+@@ -805,7 +816,7 @@ static int zend_mm_chunk_extend(zend_mm_heap *heap, void *addr, size_t old_size,
+ 	/* Sanity check: The mapping shouldn't have moved. */
+ 	ZEND_ASSERT(ptr == addr);
+ 	return 1;
+-#elif !defined(_WIN32)
++#elif !defined(_WIN32) && !defined(__wasi__)
+ 	return (zend_mm_mmap_fixed((char*)addr + old_size, new_size - old_size) != NULL);
+ #else
+ 	return 0;

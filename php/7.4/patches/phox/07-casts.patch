@@ -1,0 +1,46 @@
+Call functions by their true type
+
+A processor tolerates it if a function that returns an int is called as one that returns nothing.
+WebAssembly compares the types and ends the program. `php/build.sh 7.4 casts` finds such places.
+
+diff --git a/Zend/zend_builtin_functions.c b/Zend/zend_builtin_functions.c
+--- a/Zend/zend_builtin_functions.c
++++ b/Zend/zend_builtin_functions.c
+@@ -1998,11 +1998,10 @@ ZEND_FUNCTION(get_resources)
+ }
+ /* }}} */
+ 
+-static int add_zendext_info(zend_extension *ext, void *arg) /* {{{ */
++static void add_zendext_info(zend_extension *ext, void *arg) /* {{{ */ /* PHOX: was an int */
+ {
+ 	zval *name_array = (zval *)arg;
+ 	add_next_index_string(name_array, ext->name);
+-	return 0;
+ }
+ /* }}} */
+ 
+diff --git a/Zend/zend_variables.c b/Zend/zend_variables.c
+--- a/Zend/zend_variables.c
++++ b/Zend/zend_variables.c
+@@ -36,6 +36,12 @@ static void ZEND_FASTCALL zend_empty_destroy(zend_reference *ref);
+ 
+ typedef void (ZEND_FASTCALL *zend_rc_dtor_func_t)(zend_refcounted *p);
+ 
++/* PHOX: zend_list_free() returns an int. */
++static void ZEND_FASTCALL phox_list_free(zend_resource *res)
++{
++	zend_list_free(res);
++}
++
+ static const zend_rc_dtor_func_t zend_rc_dtor_func[] = {
+ 	/* IS_UNDEF        */ (zend_rc_dtor_func_t)zend_empty_destroy,
+ 	/* IS_NULL         */ (zend_rc_dtor_func_t)zend_empty_destroy,
+@@ -46,7 +52,7 @@ static const zend_rc_dtor_func_t zend_rc_dtor_func[] = {
+ 	/* IS_STRING       */ (zend_rc_dtor_func_t)zend_string_destroy,
+ 	/* IS_ARRAY        */ (zend_rc_dtor_func_t)zend_array_destroy,
+ 	/* IS_OBJECT       */ (zend_rc_dtor_func_t)zend_objects_store_del,
+-	/* IS_RESOURCE     */ (zend_rc_dtor_func_t)zend_list_free,
++	/* IS_RESOURCE     */ (zend_rc_dtor_func_t)phox_list_free,
+ 	/* IS_REFERENCE    */ (zend_rc_dtor_func_t)zend_reference_destroy,
+ 	/* IS_CONSTANT_AST */ (zend_rc_dtor_func_t)zend_ast_ref_destroy
+ };
