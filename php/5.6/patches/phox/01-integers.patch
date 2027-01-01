@@ -1,0 +1,58 @@
+Use 64-bit integers
+
+WebAssembly computes with 64 bits, while its pointers have 32. php/long64.py makes each long of
+PHP that wide. These places ask for the processor instead, or take a size for a long.
+
+diff --git a/Zend/zend_multiply.h b/Zend/zend_multiply.h
+--- a/Zend/zend_multiply.h
++++ b/Zend/zend_multiply.h
+@@ -68,6 +68,15 @@
+ 	else (lval) = __tmpvar;											\
+ } while (0)
+ 
++#elif defined(__wasi__) /* PHOX: the one at the end needs numbers of 128 bits */
++
++#define ZEND_SIGNED_MULTIPLY_LONG(a, b, lval, dval, usedval) do {	\
++	long __tmpvar; 													\
++	(usedval) = __builtin_mul_overflow((long) (a), (long) (b), &__tmpvar);	\
++	if (usedval) (dval) = (double) (a) * (double) (b);				\
++	else (lval) = __tmpvar;											\
++} while (0)
++
+ #elif SIZEOF_LONG == 4 && defined(HAVE_ZEND_LONG64)
+ 
+ #define ZEND_SIGNED_MULTIPLY_LONG(a, b, lval, dval, usedval) do {	\
+diff --git a/ext/date/lib/timelib_structs.h b/ext/date/lib/timelib_structs.h
+--- a/ext/date/lib/timelib_structs.h
++++ b/ext/date/lib/timelib_structs.h
+@@ -125,7 +125,8 @@ typedef unsigned __int64  uint64_t;
+ #include <strings.h>
+ #endif
+ 
+-#if (defined(__x86_64__) || defined(__LP64__) || defined(_LP64) || defined(_WIN64)) && !defined(TIMELIB_FORCE_LONG32)
++/* PHOX: a long has 64 bits, see php/long64.py. */
++#if (defined(__x86_64__) || defined(__LP64__) || defined(__wasm32__) || defined(_LP64) || defined(_WIN64)) && !defined(TIMELIB_FORCE_LONG32)
+ typedef int64_t timelib_long;
+ typedef uint64_t timelib_ulong;
+ # define TIMELIB_LONG_MAX INT64_MAX
+diff --git a/main/streams/userspace.c b/main/streams/userspace.c
+--- a/main/streams/userspace.c
++++ b/main/streams/userspace.c
+@@ -1053,7 +1053,7 @@ static int php_userstreamop_set_option(p
+ 
+ 		case PHP_STREAM_TRUNCATE_SET_SIZE: {
+ 			ptrdiff_t new_size = *(ptrdiff_t*) ptrparam;
+-			if (new_size >= 0 && new_size <= (ptrdiff_t)LONG_MAX) {
++			if (new_size >= 0 && new_size <= LONG_MAX /* PHOX: was made a ptrdiff_t */) {
+ 				MAKE_STD_ZVAL(zvalue);
+ 				ZVAL_LONG(zvalue, (long)new_size);
+ 				args[0] = &zvalue;
+@@ -1108,7 +1108,7 @@ static int php_userstreamop_set_option(p
+ 		case PHP_STREAM_OPTION_WRITE_BUFFER:
+ 			ZVAL_LONG(zvalue, value);
+ 			if (ptrparam) {
+-				ZVAL_LONG(zptrparam, *(long *)ptrparam);
++				ZVAL_LONG(zptrparam, *(size_t *)ptrparam /* PHOX: was a long */);
+ 			} else {
+ 				ZVAL_LONG(zptrparam, BUFSIZ);
+ 			}

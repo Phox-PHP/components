@@ -1,0 +1,86 @@
+Ask phox for random numbers every time
+
+All instances start from the same snapshot. Random numbers must never come from a state that is
+inside of it, or every request would get the same ones.
+
+
+Before 7.1 the random part of a session ID comes from /dev/urandom, and so does the salt of
+password_hash() before 7.0. A box has no such file, and PHP went on without.
+
+diff --git a/ext/session/session.c b/ext/session/session.c
+--- a/ext/session/session.c
++++ b/ext/session/session.c
+@@ -345,6 +345,27 @@ PHPAPI char *php_session_create_id(PS_CR
+ 	}
+ 	efree(buf);
+ 
++#ifdef __wasi__
++	{
++		/* PHOX: there is no session.entropy_file. */
++		unsigned char random[32];
++
++		arc4random_buf(random, sizeof(random));
++		switch (PS(hash_func)) {
++			case PS_HASH_FUNC_MD5:
++				PHP_MD5Update(&md5_context, random, sizeof(random));
++				break;
++			case PS_HASH_FUNC_SHA1:
++				PHP_SHA1Update(&sha1_context, random, sizeof(random));
++				break;
++# if defined(HAVE_HASH_EXT) && !defined(COMPILE_DL_HASH)
++			case PS_HASH_FUNC_OTHER:
++				PS(hash_ops)->hash_update(hash_context, random, sizeof(random));
++				break;
++# endif
++		}
++	}
++#endif
+ 	if (PS(entropy_length) > 0) {
+ #ifdef PHP_WIN32
+ 		unsigned char rbuf[2048];
+diff --git a/ext/standard/lcg.c b/ext/standard/lcg.c
+--- a/ext/standard/lcg.c
++++ b/ext/standard/lcg.c
+@@ -34,7 +34,10 @@
+ #ifdef ZTS
+ int lcg_globals_id;
+ #else
+-static php_lcg_globals lcg_globals;
++# ifndef __wasi__ /* PHOX: phox_sapi.c has to forget this before the snapshot */
++static
++# endif
++php_lcg_globals lcg_globals;
+ #endif
+ 
+ #ifdef PHP_WIN32
+@@ -77,6 +80,15 @@ static void lcg_seed(TSRMLS_D) /* {{{ */
+ {
+ 	struct timeval tv;
+ 
++#ifdef __wasi__
++	/* PHOX: the time is easy to guess, and there are no process numbers to add to it. */
++	(void) tv;
++	LCG(s1) = 1 + arc4random_uniform(2147483562);
++	LCG(s2) = 1 + arc4random_uniform(2147483398);
++	LCG(seeded) = 1;
++	return;
++#endif
++
+ 	if (gettimeofday(&tv, NULL) == 0) {
+ 		LCG(s1) = tv.tv_sec ^ (tv.tv_usec<<11);
+ 	} else {
+diff --git a/ext/standard/password.c b/ext/standard/password.c
+--- a/ext/standard/password.c
++++ b/ext/standard/password.c
+@@ -124,7 +124,10 @@ static int php_password_make_salt(size_t
+ 
+ 	buffer = (char *) safe_emalloc(raw_length, 1, 1);
+ 
+-#if PHP_WIN32
++#if defined(__wasi__) /* PHOX: there is no /dev/urandom */
++	arc4random_buf(buffer, raw_length);
++	buffer_valid = 1;
++#elif PHP_WIN32
+ 	{
+ 		BYTE *iv_b = (BYTE *) buffer;
+ 		if (php_win32_get_random_bytes(iv_b, raw_length) == SUCCESS) {
