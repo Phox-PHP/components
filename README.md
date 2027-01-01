@@ -8,6 +8,9 @@ of its own, so each can be updated alone:
 | `php/` | 8.5.14, and 7.4.33 with the security fixes since its end | one `libphp.so` per version |
 | `curl/` | 8.24.0 | one `libcurl.so` for every PHP |
 
+Phox downloads them from the [latest release](https://github.com/Phox-PHP/components/releases/latest),
+whose `index.json` lists the newest version of each.
+
 ## Build
 
 On x86-64 Linux with bison, Python 3 and the usual tools for C:
@@ -51,6 +54,12 @@ the patches, so that the two can be read apart.
   maintains them for Debian. `patches/fixes/SOURCE` has the exact commit.
 - All parts of a box must come from the same compiler. After a change in `toolchain/versions.sh`,
   build and release all of them.
+
+## Release
+
+CI publishes a release when a component on `main` has a new version or build number, and phox's tests
+pass with it. What was published once never changes. So after a change to a patch, the glue or the
+build, raise `BUILD` in the component's `release` file. CI tells you if you forget.
 
 ## Add a version of PHP
 
