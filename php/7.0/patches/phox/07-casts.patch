@@ -1,0 +1,21 @@
+Call functions by their true type
+
+A processor tolerates it if a function that returns an int is called as one that returns nothing.
+WebAssembly compares the types and ends the program. `php/build.sh 7.0 casts` finds such places.
+
+diff --git a/Zend/zend_builtin_functions.c b/Zend/zend_builtin_functions.c
+--- a/Zend/zend_builtin_functions.c
++++ b/Zend/zend_builtin_functions.c
+@@ -2106,11 +2106,10 @@ static int add_extension_info(zval *item
+ }
+ /* }}} */
+ 
+-static int add_zendext_info(zend_extension *ext, void *arg) /* {{{ */
++static void add_zendext_info(zend_extension *ext, void *arg) /* {{{ */ /* PHOX: was an int */
+ {
+ 	zval *name_array = (zval *)arg;
+ 	add_next_index_string(name_array, ext->name);
+-	return 0;
+ }
+ /* }}} */
+ 

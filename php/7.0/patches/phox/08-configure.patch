@@ -1,0 +1,70 @@
+Let configure know WebAssembly
+
+Its list of computers is older than that, and it wants to run some tests, which it cannot do for
+another system than its own.
+
+diff --git a/config.sub b/config.sub
+--- a/config.sub
++++ b/config.sub
+@@ -315,7 +315,7 @@ case $basic_machine in
+ 	| v850 | v850e | v850e1 | v850e2 | v850es | v850e2v3 \
+ 	| visium \
+ 	| we32k \
+-	| x86 | xc16x | xstormy16 | xtensa \
++	| wasm32 | x86 | xc16x | xstormy16 | xtensa \
+ 	| z8k | z80)
+ 		basic_machine=$basic_machine-unknown
+ 		;;
+@@ -1525,6 +1525,8 @@ case $os in
+ 		;;
+ 	-nacl*)
+ 		;;
++	-wasi*)
++		;;
+ 	-none)
+ 		;;
+ 	*)
+diff --git a/configure b/configure
+--- a/configure
++++ b/configure
+@@ -30563,10 +30563,9 @@ if test "$PHP_FILEINFO" != "no"; then
+   { $as_echo "$as_me:${as_lineno-$LINENO}: checking for strcasestr" >&5
+ $as_echo_n "checking for strcasestr... " >&6; }
+   if test "$cross_compiling" = yes; then :
+-  { { $as_echo "$as_me:${as_lineno-$LINENO}: error: in \`$ac_pwd':" >&5
+-$as_echo "$as_me: error: in \`$ac_pwd':" >&2;}
+-as_fn_error $? "cannot run test program while cross compiling
+-See \`config.log' for more details" "$LINENO" 5; }
++  # PHOX: wasi-libc has it
++  $as_echo "#define HAVE_STRCASESTR 1" >>confdefs.h
++  $as_echo "yes" >&6
+ else
+   cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+ /* end confdefs.h.  */
+@@ -58092,10 +58091,10 @@ flock_type=unknown
+ { $as_echo "$as_me:${as_lineno-$LINENO}: checking \"whether flock struct is linux ordered\"" >&5
+ $as_echo_n "checking \"whether flock struct is linux ordered\"... " >&6; }
+ if test "$cross_compiling" = yes; then :
+-  { { $as_echo "$as_me:${as_lineno-$LINENO}: error: in \`$ac_pwd':" >&5
+-$as_echo "$as_me: error: in \`$ac_pwd':" >&2;}
+-as_fn_error $? "cannot run test program while cross compiling
+-See \`config.log' for more details" "$LINENO" 5; }
++  # PHOX: wasi-libc has the one of Linux
++  flock_type=linux
++  $as_echo "#define HAVE_FLOCK_LINUX /**/" >>confdefs.h
++  $as_echo "yes" >&6
+ else
+   cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+ /* end confdefs.h.  */
+@@ -58131,10 +58130,7 @@ fi
+ { $as_echo "$as_me:${as_lineno-$LINENO}: checking \"whether flock struct is BSD ordered\"" >&5
+ $as_echo_n "checking \"whether flock struct is BSD ordered\"... " >&6; }
+ if test "$cross_compiling" = yes; then :
+-  { { $as_echo "$as_me:${as_lineno-$LINENO}: error: in \`$ac_pwd':" >&5
+-$as_echo "$as_me: error: in \`$ac_pwd':" >&2;}
+-as_fn_error $? "cannot run test program while cross compiling
+-See \`config.log' for more details" "$LINENO" 5; }
++  $as_echo "no" >&6
+ else
+   cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+ /* end confdefs.h.  */

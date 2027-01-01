@@ -1,0 +1,176 @@
+Print numbers with their true size
+
+A long has 32 bits in a box, but the time and PHP's integers have 64. Printed with another size,
+they made printf read everything after them from the wrong place. The worst was the session ID: it was left
+without its random part. `php/build.sh 7.0 formats` finds such places.
+
+diff --git a/Zend/zend_execute.c b/Zend/zend_execute.c
+--- a/Zend/zend_execute.c
++++ b/Zend/zend_execute.c
+@@ -1631,7 +1631,7 @@ str_index:
+ 				hval = zend_dval_to_lval(Z_DVAL_P(dim));
+ 				goto num_index;
+ 			case IS_RESOURCE:
+-				zend_error(E_NOTICE, "Resource ID#%pd used as offset, casting to integer (%pd)", Z_RES_HANDLE_P(dim), Z_RES_HANDLE_P(dim));
++				zend_error(E_NOTICE, "Resource ID#%d used as offset, casting to integer (%d)", Z_RES_HANDLE_P(dim), Z_RES_HANDLE_P(dim));
+ 				hval = Z_RES_HANDLE_P(dim);
+ 				goto num_index;
+ 			case IS_FALSE:
+diff --git a/ext/opcache/ZendAccelerator.c b/ext/opcache/ZendAccelerator.c
+--- a/ext/opcache/ZendAccelerator.c
++++ b/ext/opcache/ZendAccelerator.c
+@@ -697,7 +697,7 @@ static inline int accel_is_inactive(void
+ 	if (ZCG(accel_directives).force_restart_timeout
+ 		&& ZCSG(force_restart_time)
+ 		&& time(NULL) >= ZCSG(force_restart_time)) {
+-		zend_accel_error(ACCEL_LOG_WARNING, "Forced restart at %d (after %d seconds), locked by %d", time(NULL), ZCG(accel_directives).force_restart_timeout, mem_usage_check.l_pid);
++		zend_accel_error(ACCEL_LOG_WARNING, "Forced restart at %d (after %d seconds), locked by %d", (int) time(NULL), (int) ZCG(accel_directives).force_restart_timeout, mem_usage_check.l_pid);
+ 		kill_all_lockers(&mem_usage_check);
+ 
+ 		return FAILURE; /* next request should be able to restart it */
+diff --git a/ext/opcache/zend_accelerator_module.c b/ext/opcache/zend_accelerator_module.c
+--- a/ext/opcache/zend_accelerator_module.c
++++ b/ext/opcache/zend_accelerator_module.c
+@@ -487,21 +487,21 @@ void zend_accel_info(ZEND_MODULE_INFO_FU
+ 			php_info_print_table_row(2, "Cache misses", buf);
+ 			snprintf(buf, sizeof(buf), ZEND_LONG_FMT, ZCG(accel_directives).memory_consumption-zend_shared_alloc_get_free_memory()-ZSMMG(wasted_shared_memory));
+ 			php_info_print_table_row(2, "Used memory", buf);
+-			snprintf(buf, sizeof(buf), "%pd", zend_shared_alloc_get_free_memory());
++			snprintf(buf, sizeof(buf), ZEND_LONG_FMT, (zend_long) zend_shared_alloc_get_free_memory());
+ 			php_info_print_table_row(2, "Free memory", buf);
+-			snprintf(buf, sizeof(buf), "%pd", ZSMMG(wasted_shared_memory));
++			snprintf(buf, sizeof(buf), ZEND_LONG_FMT, (zend_long) ZSMMG(wasted_shared_memory));
+ 			php_info_print_table_row(2, "Wasted memory", buf);
+ 			if (ZCSG(interned_strings_start) && ZCSG(interned_strings_end) && ZCSG(interned_strings_top)) {
+-				snprintf(buf, sizeof(buf), "%pd", ZCSG(interned_strings_top) - ZCSG(interned_strings_start));
++				snprintf(buf, sizeof(buf), ZEND_LONG_FMT, (zend_long) (ZCSG(interned_strings_top) - ZCSG(interned_strings_start)));
+ 				php_info_print_table_row(2, "Interned Strings Used memory", buf);
+-				snprintf(buf, sizeof(buf), "%pd", ZCSG(interned_strings_end) - ZCSG(interned_strings_top));
++				snprintf(buf, sizeof(buf), ZEND_LONG_FMT, (zend_long) (ZCSG(interned_strings_end) - ZCSG(interned_strings_top)));
+ 				php_info_print_table_row(2, "Interned Strings Free memory", buf);
+ 			}
+-			snprintf(buf, sizeof(buf), "%ld", ZCSG(hash).num_direct_entries);
++			snprintf(buf, sizeof(buf), ZEND_LONG_FMT, (zend_long) ZCSG(hash).num_direct_entries);
+ 			php_info_print_table_row(2, "Cached scripts", buf);
+-			snprintf(buf, sizeof(buf), "%ld", ZCSG(hash).num_entries);
++			snprintf(buf, sizeof(buf), ZEND_LONG_FMT, (zend_long) ZCSG(hash).num_entries);
+ 			php_info_print_table_row(2, "Cached keys", buf);
+-			snprintf(buf, sizeof(buf), "%pd", ZCSG(hash).max_num_entries);
++			snprintf(buf, sizeof(buf), ZEND_LONG_FMT, (zend_long) ZCSG(hash).max_num_entries);
+ 			php_info_print_table_row(2, "Max keys", buf);
+ 			snprintf(buf, sizeof(buf), "%pd", ZCSG(oom_restarts));
+ 			php_info_print_table_row(2, "OOM restarts", buf);
+diff --git a/ext/pdo/pdo_dbh.c b/ext/pdo/pdo_dbh.c
+--- a/ext/pdo/pdo_dbh.c
++++ b/ext/pdo/pdo_dbh.c
+@@ -141,7 +141,7 @@ PDO_API void pdo_handle_error(pdo_dbh_t
+ 	}
+ 
+ 	if (supp) {
+-		message = strpprintf(0, "SQLSTATE[%s]: %s: %ld %s", *pdo_err, msg, native_code, supp);
++		message = strpprintf(0, "SQLSTATE[%s]: %s: " ZEND_LONG_FMT " %s", *pdo_err, msg, native_code, supp);
+ 	} else {
+ 		message = strpprintf(0, "SQLSTATE[%s]: %s", *pdo_err, msg);
+ 	}
+diff --git a/ext/session/session.c b/ext/session/session.c
+--- a/ext/session/session.c
++++ b/ext/session/session.c
+@@ -325,7 +325,7 @@ PHPAPI zend_string *php_session_create_i
+ 	}
+ 
+ 	/* maximum 15+19+19+10 bytes */
+-	spprintf(&buf, 0, "%.15s%ld" ZEND_LONG_FMT "%0.8F", remote_addr ? remote_addr : "", tv.tv_sec, (zend_long)tv.tv_usec, php_combined_lcg() * 10);
++	spprintf(&buf, 0, "%.15s" ZEND_LONG_FMT ZEND_LONG_FMT "%0.8F", remote_addr ? remote_addr : "", (zend_long)tv.tv_sec, (zend_long)tv.tv_usec, php_combined_lcg() * 10);
+ 
+ 	switch (PS(hash_func)) {
+ 		case PS_HASH_FUNC_MD5:
+diff --git a/ext/spl/spl_array.c b/ext/spl/spl_array.c
+--- a/ext/spl/spl_array.c
++++ b/ext/spl/spl_array.c
+@@ -351,7 +351,7 @@ fetch_dim_string:
+ 		}
+ 		return retval;
+ 	case IS_RESOURCE:
+-		zend_error(E_NOTICE, "Resource ID#%pd used as offset, casting to integer (%pd)", Z_RES_P(offset)->handle, Z_RES_P(offset)->handle);
++		zend_error(E_NOTICE, "Resource ID#%d used as offset, casting to integer (%d)", Z_RES_P(offset)->handle, Z_RES_P(offset)->handle);
+ 		index = Z_RES_P(offset)->handle;
+ 		goto num_index;
+ 	case IS_DOUBLE:
+diff --git a/ext/spl/spl_directory.c b/ext/spl/spl_directory.c
+--- a/ext/spl/spl_directory.c
++++ b/ext/spl/spl_directory.c
+@@ -834,7 +834,7 @@ SPL_METHOD(DirectoryIterator, seek)
+ 			zval_ptr_dtor(&retval);
+ 		}
+ 		if (!valid) {
+-			zend_throw_exception_ex(spl_ce_OutOfBoundsException, 0, "Seek position %ld is out of range", pos);
++			zend_throw_exception_ex(spl_ce_OutOfBoundsException, 0, "Seek position " ZEND_LONG_FMT " is out of range", pos);
+ 			return;
+ 		}
+ 		zend_call_method_with_0_params(&EX(This), Z_OBJCE(EX(This)), &intern->u.dir.func_next, "next", NULL);
+diff --git a/ext/standard/dir.c b/ext/standard/dir.c
+--- a/ext/standard/dir.c
++++ b/ext/standard/dir.c
+@@ -278,7 +278,7 @@ PHP_FUNCTION(closedir)
+ 	FETCH_DIRP();
+ 
+ 	if (!(dirp->flags & PHP_STREAM_FLAG_IS_DIR)) {
+-		php_error_docref(NULL, E_WARNING, "%pd is not a valid Directory resource", dirp->res->handle);
++		php_error_docref(NULL, E_WARNING, "%d is not a valid Directory resource", dirp->res->handle);
+ 		RETURN_FALSE;
+ 	}
+ 
+@@ -394,7 +394,7 @@ PHP_FUNCTION(rewinddir)
+ 	FETCH_DIRP();
+ 
+ 	if (!(dirp->flags & PHP_STREAM_FLAG_IS_DIR)) {
+-		php_error_docref(NULL, E_WARNING, "%pd is not a valid Directory resource", dirp->res->handle);
++		php_error_docref(NULL, E_WARNING, "%d is not a valid Directory resource", dirp->res->handle);
+ 		RETURN_FALSE;
+ 	}
+ 
+@@ -413,7 +413,7 @@ PHP_NAMED_FUNCTION(php_if_readdir)
+ 	FETCH_DIRP();
+ 
+ 	if (!(dirp->flags & PHP_STREAM_FLAG_IS_DIR)) {
+-		php_error_docref(NULL, E_WARNING, "%pd is not a valid Directory resource", dirp->res->handle);
++		php_error_docref(NULL, E_WARNING, "%d is not a valid Directory resource", dirp->res->handle);
+ 		RETURN_FALSE;
+ 	}
+ 
+diff --git a/ext/standard/file.c b/ext/standard/file.c
+--- a/ext/standard/file.c
++++ b/ext/standard/file.c
+@@ -891,7 +891,7 @@ PHPAPI PHP_FUNCTION(fclose)
+ 	PHP_STREAM_TO_ZVAL(stream, res);
+ 
+ 	if ((stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0) {
+-		php_error_docref(NULL, E_WARNING, "%pd is not a valid stream resource", stream->res->handle);
++		php_error_docref(NULL, E_WARNING, "%d is not a valid stream resource", stream->res->handle);
+ 		RETURN_FALSE;
+ 	}
+ 
+diff --git a/ext/standard/microtime.c b/ext/standard/microtime.c
+--- a/ext/standard/microtime.c
++++ b/ext/standard/microtime.c
+@@ -84,7 +84,7 @@ static void _php_gettimeofday(INTERNAL_F
+ 	} else {
+ 		char ret[100];
+ 
+-		snprintf(ret, 100, "%.8F %ld", tp.tv_usec / MICRO_IN_SEC, tp.tv_sec);
++		snprintf(ret, 100, "%.8F " ZEND_LONG_FMT, tp.tv_usec / MICRO_IN_SEC, (zend_long) tp.tv_sec);
+ 		RETURN_STRING(ret);
+ 	}
+ }
+diff --git a/ext/standard/var.c b/ext/standard/var.c
+--- a/ext/standard/var.c
++++ b/ext/standard/var.c
+@@ -171,7 +171,7 @@ again:
+ 			break;
+ 		case IS_RESOURCE: {
+ 			const char *type_name = zend_rsrc_list_get_rsrc_type(Z_RES_P(struc));
+-			php_printf("%sresource(%pd) of type (%s)\n", COMMON, Z_RES_P(struc)->handle, type_name ? type_name : "Unknown");
++			php_printf("%sresource(%d) of type (%s)\n", COMMON, Z_RES_P(struc)->handle, type_name ? type_name : "Unknown");
+ 			break;
+ 		}
+ 		case IS_REFERENCE:
