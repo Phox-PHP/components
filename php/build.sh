@@ -73,6 +73,16 @@ step_compile() {
     echo 'opcache: $(shared_objects_opcache)' > opcache.mk
     quiet "$W/make.log" "${make[@]}" -f opcache.mk EXTRA_CFLAGS="$flags $answers" "$LIBPHP.la" opcache
   fi
+  # A fix in a scanner or parser only counts if the C file made from it changed too. All files that
+  # nobody has touched are from 1970.
+  local file made
+  while read -r file; do
+    made="${file%.*}"
+    [ ! -e "$O/$made.lo" ] || [ "$(stat -c %Y "$S/$made.c")" != 1 ] || {
+      echo "a patch changed $file, but $made.c is still the old one" >&2
+      exit 1
+    }
+  done < <(cd "$S" && find . \( -name '*.re' -o -name '*.y' -o -name '*.l' \) -newermt @2)
 }
 
 step_casts() {
