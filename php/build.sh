@@ -3,6 +3,7 @@
 #   php/build.sh 7.4               all steps
 #   php/build.sh 7.4 compile link  only these: source, configure, compile, link
 #   php/build.sh 7.4 casts         compile once more, to look for calls that wasm does not allow
+#   php/build.sh 7.4 formats       the same for numbers that are printed with a wrong size
 set -euo pipefail
 shopt -s nullglob
 source "$(dirname "$0")/../toolchain/env.sh"
@@ -21,6 +22,8 @@ at_least() { [ "$(printf '%s\n' "$1" "$V" | sort -V | head -n 1)" = "$1" ]; }
 step_source() {
   rm -rf "$W" && mkdir -p "$W"
   cp -a --reflink=auto "$HERE/src" "$S"
+  # PHP has its own since 5.5.
+  [ ! -d "$HERE/opcache" ] || cp -a --reflink=auto "$HERE/opcache" "$S/ext/opcache"
   # Git sets new times at checkout. With one time for all files, make only generates again what a
   # patch has changed.
   find "$S" -exec touch -h -d @1 {} +
@@ -33,6 +36,7 @@ step_source() {
   local ours=("$HERE"/patches/phox/*.patch)
   for file in "${ours[@]}"; do patch_source "$file"; done
   echo "$count fixes and ${#ours[@]} patches for phox applied"
+  at_least 7.0 || python3 "$ROOT/php/long64.py" "$S"
   # PHP's make would generate these with a PHP that is installed here. The patches bring them.
   touch "$S"/Zend/zend_vm_{execute,opcodes}.h "$S/Zend/zend_vm_opcodes.c"
   [ ! -e "$S/Zend/zend_vm_handlers.h" ] || touch "$S/Zend/zend_vm_handlers.h"
@@ -48,16 +52,32 @@ step_configure() {
   # Answers that configure cannot find out while cross-compiling:
   export php_cv_shm_mmap_anon=yes     # opcache's "shared" memory is a plain allocation here
   export ac_cv_header_ucontext_h=yes  # toolchain/include/ucontext.h, see there
+  at_least 7.0 || export ac_cv_sizeof_long=8 ac_cv_sizeof_long_int=8 # php/long64.py
+  # It looks for these as functions, but they are macros:
+  at_least 7.0 || export ac_cv_func_isnan=yes ac_cv_func_isinf=yes ac_cv_func_isfinite=yes
+  if ! at_least 5.5; then
+    # Its tests are in the C of 1989, where a function needs no type. It also takes the wrong guesses
+    # for another system.
+    local -x CFLAGS="$CFLAGS -std=gnu89" CPPFLAGS="$CFLAGS"
+    export ac_cv_sizeof_size_t=4 ac_cv_sizeof_ssize_t=4 ac_cv_sizeof_ptrdiff_t=4 \
+      ac_cv_func_utime_null=yes ac_cv_header_sys_poll_h=yes ac_cv_type_mbstate_t=yes
+  fi
   export PKG_CONFIG_LIBDIR=../../curl/install/lib/pkgconfig PKG_CONFIG_PATH=
-  local more=()
-  at_least 8.0 || more+=(--enable-json) # a choice, back then
+  local more=() cli=(--disable-cli) curl=--with-curl
+  # These were a choice, back then:
+  at_least 8.0 || more+=(--enable-json)
+  at_least 7.4 || more+=(--enable-hash)
+  ! at_least 8.6 || cli=() # embed insists on it, but make does not have to build it
+  at_least 7.4 || curl+==../../curl/install
   quiet "$W/configure.log" ../src/configure --host=wasm32-wasi --build=x86_64-pc-linux-gnu \
-    --disable-all --enable-embed=static --disable-cgi --disable-cli --disable-phpdbg --enable-opcache \
-    --enable-ctype --enable-filter --enable-tokenizer --enable-session --enable-fileinfo --enable-pdo --with-curl \
+    --disable-all --enable-embed=static --disable-cgi "${cli[@]}" --disable-phpdbg --enable-opcache \
+    --enable-ctype --enable-filter --enable-tokenizer --enable-session --enable-fileinfo --enable-pdo "$curl" \
     --enable-mbstring --disable-mbregex \
     --disable-fiber-asm --disable-zend-signals --without-pcre-jit --disable-opcache-jit \
     --disable-shared --enable-static --without-valgrind --disable-gcc-global-regs \
     --with-config-file-path=/etc/phox "${more[@]}"
+  # What opcache would have added, which this configure has never heard of. And sys_temp_dir is newer.
+  at_least 5.5 || printf '#define %s\n' 'HAVE_FLOCK_LINUX 1' 'P_tmpdir "/tmp"' >> main/php_config.h
 }
 
 # Before 8.0 its name had the version in it.
@@ -74,7 +94,17 @@ step_compile() {
     # its objects instead.
     # More that configure cannot find out, and does not let us answer:
     local answers="-DHAVE_LIBDL=1 -DHAVE_SHM_MMAP_ANON=1 -DCOOKIE_SEEKER_USES_OFF64_T=1"
-    echo 'opcache: $(shared_objects_opcache)' > opcache.mk
+    if at_least 5.5; then
+      echo 'opcache: $(shared_objects_opcache)' > opcache.mk
+    else
+      local sources=("$S"/ext/opcache/*.c "$S/ext/opcache/Optimizer/zend_optimizer.c")
+      mkdir -p ext/opcache/Optimizer
+      {
+        echo "opcache: $(printf '%s\n' "${sources[@]}" | sed "s|^$S/||; /win32/d; s/c$/lo/" | tr '\n' ' ')"
+        printf '%s\n\t%s\n' 'ext/opcache/%.lo: $(top_srcdir)/ext/opcache/%.c' \
+          '$(LIBTOOL) --mode=compile $(CC) -Iext/opcache -I$(top_srcdir)/ext/opcache $(COMMON_FLAGS) $(CFLAGS_CLEAN) $(EXTRA_CFLAGS) -c $< -o $@'
+      } > opcache.mk
+    fi
     quiet "$W/make.log" "${make[@]}" -f opcache.mk EXTRA_CFLAGS="$flags $answers" "$LIBPHP.la" opcache
   fi
   # A fix in a scanner or parser only counts if the C file made from it changed too. All files that
@@ -91,8 +121,13 @@ step_compile() {
 
 step_casts() {
   O="$W/casts" WARN=-Wcast-function-type-strict
-  step_configure && step_compile
+  step_configure
+  step_compile
   python3 "$ROOT/php/casts.py" "$W/make.log"
+}
+
+step_formats() {
+  python3 "$ROOT/php/formats.py" "$W"
 }
 
 step_link() {

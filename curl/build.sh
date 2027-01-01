@@ -34,6 +34,7 @@ cp bindings/tls_component_type.o parts/
 quiet install.log make -C lib install
 quiet install.log make -C include install
 quiet install.log make install-pkgconfigDATA
+quiet install.log make install-binSCRIPTS # curl-config, for PHP before 7.4
 rm parts/* && cd parts && "$AR" x ../lib/.libs/libcurl.a
 $CC $CFLAGS -shared -Wl,--experimental-pic -Wl,--no-gc-sections -Wl,--export-dynamic \
   ./*.o $LDFLAGS -Wno-unused-command-line-argument -o "$OUT/curl/libcurl.so"

@@ -57,5 +57,7 @@ for line in open(sys.argv[1], errors="replace"):
         bad.add((re.sub(r".*/src/", "", m[1]), int(m[2]), m[3], m[5]))
 for file, line, given, wanted in sorted(bad):
     print(f"{file}:{line}: {given} as {wanted}")
+if not total:
+    sys.exit("no casts at all, so this is not what the compiler said about PHP")
 print(f"{total} casts, {len(bad)} change the type")
 sys.exit(bool(bad))
