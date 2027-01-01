@@ -76,6 +76,9 @@ step_configure() {
     --disable-fiber-asm --disable-zend-signals --without-pcre-jit --disable-opcache-jit \
     --disable-shared --enable-static --without-valgrind --disable-gcc-global-regs \
     --with-config-file-path=/etc/phox "${more[@]}"
+  # Old versions note which computer built them, and with which compiler.
+  at_least 7.4 || sed -i "s/^#define PHP_UNAME .*/#define PHP_UNAME \"$PHP_UNAME\"/" main/php_config.h
+  at_least 7.0 || sed -i "s/^\(#define CONFIGURE_COMMAND .*\) 'CC=.*\"$/\1\"/" main/build-defs.h
   # What opcache would have added, which this configure has never heard of. And sys_temp_dir is newer.
   at_least 5.5 || printf '#define %s\n' 'HAVE_FLOCK_LINUX 1' 'P_tmpdir "/tmp"' >> main/php_config.h
 }
@@ -144,6 +147,7 @@ step_link() {
     "$GLUE/phox_sapi.c" "$GLUE/pdo_mysql.c" "${parser[@]}" \
     "$GLUE/phox_compat.c" bindings/{php,resume}.c bindings/{php,resume}_component_type.o \
     "${opcache[@]}" "$O/libs/$LIBPHP.a" "$OUT/curl/libcurl.so" $LDFLAGS -ldl -lm -Wl,--error-limit=0 -o "$OUT/php-$V/libphp.so"
+  ! grep -aqF -e "$ROOT" -e "$(uname -r)" "$OUT/php-$V/libphp.so" || { echo "it names this computer" >&2; exit 1; }
   ls -l "$OUT/php-$V/libphp.so"
 }
 
