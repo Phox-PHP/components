@@ -1,5 +1,6 @@
 # Sources of others stay byte for byte as they were published.
 /php/*/src/** -text linguist-vendored
+/php/*/opcache/** -text linguist-vendored
 /curl/src/** -text linguist-vendored
 /php/*/patches/** -text -whitespace
 # Generated files, which GitHub folds away in a diff.
