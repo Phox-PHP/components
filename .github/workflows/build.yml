@@ -47,7 +47,7 @@ jobs:
       - run: ./release.py pack libc && ./release.py pack curl
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: new-curl
+          name: curl
           path: .build/release
           retention-days: 7
 
@@ -74,7 +74,7 @@ jobs:
       - run: ./release.py pack "php-$PHP"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: new-php-${{ matrix.php }}
+          name: php-${{ matrix.php }}
           path: .build/release
           retention-days: 7
       - name: Look for calls that wasm does not allow
@@ -106,7 +106,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: new-*
+          pattern: "{curl,php-*}"
           path: release
           merge-multiple: true
       - id: collect
