@@ -1,0 +1,67 @@
+Run opcache in a box
+
+An instance has one thread and its own memory, so there is nobody to lock out. WASI has no file
+locks either. Before 8.5, opcache also has a list of the servers that it works with.
+
+diff --git a/ext/opcache/ZendAccelerator.c b/ext/opcache/ZendAccelerator.c
+--- a/ext/opcache/ZendAccelerator.c
++++ b/ext/opcache/ZendAccelerator.c
+@@ -2391,6 +2391,7 @@ static inline int accel_find_sapi(TSRMLS
+ 		"apache",
+ 		"fastcgi",
+ 		"cli-server",
++		"phox",
+ 		"cgi-fcgi",
+ 		"fpm-fcgi",
+ 		"isapi",
+diff --git a/ext/opcache/ZendAccelerator.h b/ext/opcache/ZendAccelerator.h
+--- a/ext/opcache/ZendAccelerator.h
++++ b/ext/opcache/ZendAccelerator.h
+@@ -54,6 +54,19 @@
+ #include "zend_compile.h"
+ 
+ #include "Optimizer/zend_optimizer.h"
++#ifdef __wasi__
++/* PHOX: an instance is one thread with private memory. Nobody to lock out. */
++# include <fcntl.h>
++static inline int phox_accel_fcntl(int cmd, struct flock *lock)
++{
++	if (cmd == F_GETLK) {
++		lock->l_type = F_UNLCK;
++	}
++	return 0;
++}
++# define fcntl(fd, cmd, lock) phox_accel_fcntl(cmd, lock)
++#endif
++
+ #include "zend_accelerator_hash.h"
+ #include "zend_accelerator_debug.h"
+ 
+diff --git a/ext/opcache/zend_shared_alloc.c b/ext/opcache/zend_shared_alloc.c
+--- a/ext/opcache/zend_shared_alloc.c
++++ b/ext/opcache/zend_shared_alloc.c
+@@ -80,6 +80,12 @@ void zend_shared_alloc_create_lock(void)
+ {
+ 	int val;
+ 
++#ifdef __wasi__
++	/* PHOX: see phox_accel_fcntl(). */
++	(void) val;
++	return;
++#endif
++
+ #ifdef ZTS
+     zts_lock = tsrm_mutex_alloc();
+ #endif
+@@ -91,9 +97,11 @@ void zend_shared_alloc_create_lock(void)
+ 	if (lock_file == -1) {
+ 		zend_accel_error(ACCEL_LOG_FATAL, "Unable to create lock file: %s (%d)", strerror(errno), errno);
+ 	}
++#ifndef __wasi__
+ 	val = fcntl(lock_file, F_GETFD, 0);
+ 	val |= FD_CLOEXEC;
+ 	fcntl(lock_file, F_SETFD, val);
++#endif
+ 
+ 	unlink(lockfile_name);
+ }

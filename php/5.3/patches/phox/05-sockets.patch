@@ -1,0 +1,93 @@
+Accept that sockets cannot peek, and look up names through phox
+
+PHP peeks at a socket to see whether the other side is gone. WASI cannot do that, which does not
+mean that the connection is broken. The next read notices it.
+
+diff --git a/ext/standard/dns.c b/ext/standard/dns.c
+--- a/ext/standard/dns.c
++++ b/ext/standard/dns.c
+@@ -242,7 +242,7 @@ PHP_FUNCTION(gethostbynamel)
+ 		return;
+ 	}
+ 
+-	hp = gethostbyname(hostname);
++	hp = php_network_gethostbyname(hostname);
+ 	if (hp == NULL || hp->h_addr_list == NULL) {
+ 		RETURN_FALSE;
+ 	}
+@@ -262,7 +262,7 @@ static char *php_gethostbyname(char *nam
+ 	struct hostent *hp;
+ 	struct in_addr in;
+ 
+-	hp = gethostbyname(name);
++	hp = php_network_gethostbyname(name);
+ 
+ 	if (!hp || !*(hp->h_addr_list)) {
+ 		return estrdup(name);
+diff --git a/main/network.c b/main/network.c
+--- a/main/network.c
++++ b/main/network.c
+@@ -160,6 +160,19 @@ static void php_network_freeaddresses(st
+ }
+ /* }}} */
+ 
++/* {{{ php_network_gethostbyname
++ * PHOX: as PHP 7.0 has it. wasi-libc only has an empty gethostbyname(). */
++PHPAPI struct hostent *php_network_gethostbyname(const char *name)
++{
++	static struct hostent host;
++	static char buffer[1024];
++	struct hostent *result;
++	int error;
++
++	return gethostbyname_r(name, &host, buffer, sizeof(buffer), &result, &error) ? NULL : result;
++}
++/* }}} */
++
+ /* {{{ php_network_getaddresses
+  * Returns number of addresses, 0 for none/error
+  */
+@@ -243,7 +256,7 @@ static int php_network_getaddresses(cons
+ #else
+ 	if (!inet_aton(host, &in)) {
+ 		/* XXX NOT THREAD SAFE (is safe under win32) */
+-		host_info = gethostbyname(host);
++		host_info = php_network_gethostbyname(host);
+ 		if (host_info == NULL) {
+ 			if (error_string) {
+ 				spprintf(error_string, 0, "php_network_getaddresses: gethostbyname failed. errno=%d", errno);
+@@ -844,7 +857,9 @@ php_socket_t php_network_connect_socket_
+ 						php_error_docref(NULL TSRMLS_CC, E_WARNING, "Invalid IP Address: %s", bindto);
+ 						goto skip_bind;
+ 					}
++#ifndef __wasi__ /* PHOX: it has no padding there */
+ 					memset(&(in4->sin_zero), 0, sizeof(in4->sin_zero));
++#endif
+ 				}
+ #if HAVE_IPV6 && HAVE_INET_PTON
+ 				 else { /* IPV6 */
+diff --git a/main/php_network.h b/main/php_network.h
+--- a/main/php_network.h
++++ b/main/php_network.h
+@@ -220,6 +220,7 @@ typedef struct {
+ #endif
+ 
+ BEGIN_EXTERN_C()
++PHPAPI struct hostent *php_network_gethostbyname(const char *name);
+ PHPAPI php_socket_t php_network_connect_socket_to_host(const char *host, unsigned short port,
+ 		int socktype, int asynchronous, struct timeval *timeout, char **error_string,
+ 		int *error_code, char *bindto, unsigned short bindport 
+diff --git a/main/streams/xp_socket.c b/main/streams/xp_socket.c
+--- a/main/streams/xp_socket.c
++++ b/main/streams/xp_socket.c
+@@ -293,7 +293,9 @@ static int php_sockop_set_option(php_str
+ 				if (sock->socket == -1) {
+ 					alive = 0;
+ 				} else if (php_pollfd_for(sock->socket, PHP_POLLREADABLE|POLLPRI, &tv) > 0) {
+-					if (0 >= recv(sock->socket, &buf, sizeof(buf), MSG_PEEK) && php_socket_errno() != EWOULDBLOCK) {
++					if (0 >= recv(sock->socket, &buf, sizeof(buf), MSG_PEEK) && php_socket_errno() != EWOULDBLOCK
++							/* PHOX: wasi-libc cannot peek. The next read will notice a dead peer. */
++							&& php_socket_errno() != EOPNOTSUPP) {
+ 						alive = 0;
+ 					}
+ 				}

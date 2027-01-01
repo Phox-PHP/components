@@ -1,0 +1,53 @@
+Use 64-bit integers
+
+WebAssembly computes with 64 bits, while its pointers have 32. php/long64.py makes each long of
+PHP that wide. These places ask for the processor instead, rely on it, or take a size for a long.
+
+diff --git a/Zend/zend_multiply.h b/Zend/zend_multiply.h
+--- a/Zend/zend_multiply.h
++++ b/Zend/zend_multiply.h
+@@ -31,6 +31,15 @@
+ 	else (lval) = __tmpvar;											\
+ } while (0)
+ 
++#elif defined(__wasi__) /* PHOX: the one at the end needs numbers of 128 bits */
++
++#define ZEND_SIGNED_MULTIPLY_LONG(a, b, lval, dval, usedval) do {	\
++	long __tmpvar; 													\
++	(usedval) = __builtin_mul_overflow((long) (a), (long) (b), &__tmpvar);	\
++	if (usedval) (dval) = (double) (a) * (double) (b);				\
++	else (lval) = __tmpvar;											\
++} while (0)
++
+ #elif SIZEOF_LONG == 4 && defined(HAVE_ZEND_LONG64)
+ 
+ #define ZEND_SIGNED_MULTIPLY_LONG(a, b, lval, dval, usedval) do {	\
+diff --git a/Zend/zend_operators.h b/Zend/zend_operators.h
+--- a/Zend/zend_operators.h
++++ b/Zend/zend_operators.h
+@@ -76,6 +76,13 @@ static zend_always_inline long zend_dval
+ #else
+ static zend_always_inline long zend_dval_to_lval(double d)
+ {
++#ifdef __wasi__
++	/* PHOX: C does not say what comes out if it does not fit. This is what an x86-64 does, while
++	 * WebAssembly takes the nearest number that fits. */
++	if (!(d < 9223372036854775808.0)) {
++		return zend_isnan(d) ? LONG_MIN : d < 18446744073709551616.0 ? (long)(unsigned long) d : 0;
++	}
++#endif
+ 	if (d > LONG_MAX) {
+ 		return (long)(unsigned long) d;
+ 	}
+diff --git a/main/streams/userspace.c b/main/streams/userspace.c
+--- a/main/streams/userspace.c
++++ b/main/streams/userspace.c
+@@ -1019,7 +1019,7 @@ static int php_userstreamop_set_option(p
+ 		case PHP_STREAM_OPTION_WRITE_BUFFER:
+ 			ZVAL_LONG(zvalue, value);
+ 			if (ptrparam) {
+-				ZVAL_LONG(zptrparam, *(long *)ptrparam);
++				ZVAL_LONG(zptrparam, *(size_t *)ptrparam /* PHOX: was a long */);
+ 			} else {
+ 				ZVAL_LONG(zptrparam, BUFSIZ);
+ 			}

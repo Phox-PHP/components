@@ -1,0 +1,26 @@
+Let configure know WebAssembly
+
+Its list of computers is older than that, and it wants to run some tests, which it cannot do for
+another system than its own.
+
+diff --git a/config.sub b/config.sub
+--- a/config.sub
++++ b/config.sub
+@@ -285,7 +285,7 @@ case $basic_machine in
+ 	| tahoe | thumb | tic4x | tic80 | tron \
+ 	| v850 | v850e \
+ 	| we32k \
+-	| x86 | xc16x | xscale | xscalee[bl] | xstormy16 | xtensa \
++	| wasm32 | x86 | xc16x | xscale | xscalee[bl] | xstormy16 | xtensa \
+ 	| z8k)
+ 		basic_machine=$basic_machine-unknown
+ 		;;
+@@ -1388,6 +1388,8 @@ case $os in
+ 	-zvmoe)
+ 		os=-zvmoe
+ 		;;
++	-wasi*)
++		;;
+ 	-none)
+ 		;;
+ 	*)

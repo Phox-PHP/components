@@ -1,0 +1,47 @@
+Talk to libcurl with its own long
+
+It is the only library that PHP passes a long to, and did not get longer integers as PHP 5 did with
+php/long64.py.
+
+diff --git a/ext/curl/interface.c b/ext/curl/interface.c
+--- a/ext/curl/interface.c
++++ b/ext/curl/interface.c
+@@ -2089,7 +2089,7 @@ string_copy:
+ 						}
+ 						error = curl_formadd(&first, &last,
+ 										CURLFORM_COPYNAME, string_key,
+-										CURLFORM_NAMELENGTH, (long)string_key_len - 1,
++										CURLFORM_NAMELENGTH, (phox_c_long)string_key_len - 1,
+ 										CURLFORM_FILENAME, filename ? filename + sizeof(";filename=") - 1 : postval,
+ 										CURLFORM_CONTENTTYPE, type ? type + sizeof(";type=") - 1 : "application/octet-stream",
+ 										CURLFORM_FILE, postval,
+@@ -2103,9 +2103,9 @@ string_copy:
+ 					} else {
+ 						error = curl_formadd(&first, &last,
+ 											 CURLFORM_COPYNAME, string_key,
+-											 CURLFORM_NAMELENGTH, (long)string_key_len - 1,
++											 CURLFORM_NAMELENGTH, (phox_c_long)string_key_len - 1,
+ 											 CURLFORM_COPYCONTENTS, postval,
+-											 CURLFORM_CONTENTSLENGTH, (long)Z_STRLEN_PP(current),
++											 CURLFORM_CONTENTSLENGTH, (phox_c_long)Z_STRLEN_PP(current),
+ 											 CURLFORM_END);
+ 					}
+ 				}
+@@ -2372,7 +2372,7 @@ PHP_FUNCTION(curl_getinfo)
+ 
+ 	if (ZEND_NUM_ARGS() < 2) {
+ 		char   *s_code;
+-		long    l_code;
++		phox_c_long    l_code;
+ 		double  d_code;
+ #if LIBCURL_VERSION_NUM >  0x071301
+ 		struct curl_certinfo *ci = NULL;
+@@ -2488,7 +2488,7 @@ PHP_FUNCTION(curl_getinfo)
+ 			case CURLINFO_FILETIME:
+ 			case CURLINFO_SSL_VERIFYRESULT:
+ 			case CURLINFO_REDIRECT_COUNT: {
+-				long code = 0;
++				phox_c_long code = 0;
+ 
+ 				if (curl_easy_getinfo(ch->cp, option, &code) == CURLE_OK) {
+ 					RETURN_LONG(code);

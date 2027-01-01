@@ -1,0 +1,68 @@
+Call functions by their true type
+
+A processor tolerates it if a function that returns an int is called as one that returns nothing.
+WebAssembly compares the types and ends the program. `php/build.sh 5.3 casts` finds such places.
+
+diff --git a/Zend/zend_builtin_functions.c b/Zend/zend_builtin_functions.c
+--- a/Zend/zend_builtin_functions.c
++++ b/Zend/zend_builtin_functions.c
+@@ -1788,11 +1788,11 @@ static int add_extension_info(zend_modul
+ 	return 0;
+ }
+ 
+-static int add_zendext_info(zend_extension *ext, void *arg TSRMLS_DC)
++/* PHOX: was an int */
++static void add_zendext_info(zend_extension *ext, void *arg TSRMLS_DC)
+ {
+ 	zval *name_array = (zval *)arg;
+ 	add_next_index_string(name_array, ext->name, 1);
+-	return 0;
+ }
+ 
+ static int add_constant_info(zend_constant *constant, void *arg TSRMLS_DC)
+diff --git a/ext/opcache/zend_accelerator_util_funcs.c b/ext/opcache/zend_accelerator_util_funcs.c
+--- a/ext/opcache/zend_accelerator_util_funcs.c
++++ b/ext/opcache/zend_accelerator_util_funcs.c
+@@ -867,6 +867,12 @@ static int zend_hash_unique_copy(HashTab
+ 	return SUCCESS;
+ }
+ 
++/* PHOX: it returns an int. */
++static void phox_prepare_function(void *op_array)
++{
++	zend_prepare_function_for_execution(op_array);
++}
++
+ static void zend_accel_function_hash_copy(HashTable *target, HashTable *source, unique_copy_ctor_func_t pCopyConstructor)
+ {
+ 	zend_function *function1, *function2;
+@@ -945,7 +951,7 @@ zend_op_array* zend_accel_load_script(ze
+ 		/* we must first to copy all classes and then prepare functions, since functions may try to bind
+ 		   classes - which depend on pre-bind class entries existent in the class table */
+ 		if (zend_hash_num_elements(&persistent_script->function_table) > 0) {
+-			zend_accel_function_hash_copy(CG(function_table), &persistent_script->function_table, (unique_copy_ctor_func_t)zend_prepare_function_for_execution);
++			zend_accel_function_hash_copy(CG(function_table), &persistent_script->function_table, phox_prepare_function);
+ 		}
+ 
+ 		zend_prepare_function_for_execution(op_array);
+diff --git a/ext/pdo/pdo_stmt.c b/ext/pdo/pdo_stmt.c
+--- a/ext/pdo/pdo_stmt.c
++++ b/ext/pdo/pdo_stmt.c
+@@ -2339,7 +2339,7 @@ static zend_object_value dbstmt_clone_ob
+ 
+ 	old_stmt = (pdo_stmt_t *)zend_object_store_get_object(zobject TSRMLS_CC);
+ 	
+-	retval.handle = zend_objects_store_put(stmt, (zend_objects_store_dtor_t)zend_objects_destroy_object, (zend_objects_free_object_storage_t)pdo_dbstmt_free_storage, (zend_objects_store_clone_t)dbstmt_clone_obj TSRMLS_CC);
++	retval.handle = zend_objects_store_put(stmt, (zend_objects_store_dtor_t)zend_objects_destroy_object, (zend_objects_free_object_storage_t)pdo_dbstmt_free_storage, NULL /* PHOX: clone_obj does it */ TSRMLS_CC);
+ 	retval.handlers = Z_OBJ_HT_P(zobject);
+ 
+ 	zend_objects_clone_members((zend_object *)stmt, retval, (zend_object *)old_stmt, handle TSRMLS_CC);
+@@ -2468,7 +2468,7 @@ zend_object_value pdo_dbstmt_new(zend_cl
+ 	zend_hash_init(stmt->properties, 0, NULL, ZVAL_PTR_DTOR, 0);
+ 	zend_hash_copy(stmt->properties, &ce->default_properties, (copy_ctor_func_t) zval_property_ctor, (void *) &tmp, sizeof(zval *));
+ 
+-	retval.handle = zend_objects_store_put(stmt, (zend_objects_store_dtor_t)zend_objects_destroy_object, (zend_objects_free_object_storage_t)pdo_dbstmt_free_storage, (zend_objects_store_clone_t)dbstmt_clone_obj TSRMLS_CC);
++	retval.handle = zend_objects_store_put(stmt, (zend_objects_store_dtor_t)zend_objects_destroy_object, (zend_objects_free_object_storage_t)pdo_dbstmt_free_storage, NULL /* PHOX: clone_obj does it */ TSRMLS_CC);
+ 	retval.handlers = &pdo_dbstmt_object_handlers;
+ 
+ 	return retval;
