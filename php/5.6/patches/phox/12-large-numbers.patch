@@ -1,0 +1,18 @@
+Keep large numbers whole
+
+PHP's integers have 64 bits in a box, but sizes and the long of C have 32. These places put one into
+the other. So `memory_limit = 4G` became 0.
+
+diff --git a/main/main.c b/main/main.c
+--- a/main/main.c
++++ b/main/main.c
+@@ -175,7 +175,8 @@ static PHP_INI_MH(OnSetPrecision)
+ static PHP_INI_MH(OnChangeMemoryLimit)
+ {
+ 	if (new_value) {
+-		PG(memory_limit) = zend_atol(new_value, new_value_length);
++		uint64_t limit = zend_atol(new_value, new_value_length);
++		PG(memory_limit) = MIN(limit, SIZE_MAX); /* PHOX: a box has less than 4 GB, so more than that is no limit */
+ 	} else {
+ 		PG(memory_limit) = 1<<30;		/* effectively, no limit */
+ 	}
