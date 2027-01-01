@@ -1,0 +1,17 @@
+Let configure accept opcache's shared memory
+
+It can only try that on the system that PHP is for. For Linux it has an answer. Give the same one.
+In a box, "shared" memory is a plain allocation.
+
+diff --git a/configure b/configure
+--- a/configure
++++ b/configure
+@@ -57780,7 +57780,7 @@ printf %s "checking for mmap() using MAP
+ then :
+ 
+   case $host_alias in
+-    *linux*)
++    *linux*|*wasi*) # PHOX
+       have_shm_mmap_anon=yes
+       ;;
+     *)

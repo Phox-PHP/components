@@ -1,0 +1,17 @@
+Ask phox for random numbers every time
+
+All instances start from the same snapshot. Random numbers must never come from a state that is
+inside of it, or every request would get the same ones.
+
+diff --git a/ext/random/random.c b/ext/random/random.c
+--- a/ext/random/random.c
++++ b/ext/random/random.c
+@@ -506,7 +506,7 @@ PHPAPI int php_random_bytes(void *bytes,
+ 		}
+ 		return FAILURE;
+ 	}
+-#elif HAVE_DECL_ARC4RANDOM_BUF && ((defined(__OpenBSD__) && OpenBSD >= 201405) || (defined(__NetBSD__) && __NetBSD_Version__ >= 700000001) || defined(__APPLE__))
++#elif HAVE_DECL_ARC4RANDOM_BUF && ((defined(__OpenBSD__) && OpenBSD >= 201405) || (defined(__NetBSD__) && __NetBSD_Version__ >= 700000001) || defined(__APPLE__) || defined(__wasi__) /* PHOX: asks the host every time */)
+ 	arc4random_buf(bytes, size);
+ #else
+ 	size_t read_bytes = 0;
