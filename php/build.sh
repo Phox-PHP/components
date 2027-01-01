@@ -89,7 +89,8 @@ if at_least 8.0; then LIBPHP=libphp; else LIBPHP="libphp${V%%.*}"; fi
 step_compile() {
   cd "$O"
   local flags="${WARN:-} -D_GNU_SOURCE -include $GLUE/phox_compat.h -ferror-limit=0"
-  local make=(make -j"$(nproc)" -f Makefile)
+  # Without the option the lines of several compilers get mixed up, and nobody can read them.
+  local make=(make -j"$(nproc)" --output-sync -f Makefile)
   if at_least 8.5; then
     quiet "$W/make.log" "${make[@]}" EXTRA_CFLAGS="$flags" "$LIBPHP.la"
   else

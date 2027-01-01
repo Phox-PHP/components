@@ -50,6 +50,8 @@ total, bad = 0, set()
 for line in open(sys.argv[1], errors="replace"):
     m = CAST.match(line)
     if not m:
+        if "converts to incompatible function type" in line:
+            sys.exit(f"cannot read the warning {line}")
         continue
     total += 1
     (given, returns), (wanted, expects) = signature(m[4] or m[3]), signature(m[6] or m[5])
