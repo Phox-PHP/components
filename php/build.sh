@@ -14,7 +14,7 @@ S="$W/src" O="$W/build"
 # The same source always gives the same file: PHP is as old as its release, and knows nothing about
 # the computer that built it.
 SOURCE_DATE_EPOCH="$(date -u -d "$(grep -m1 -oE '^[0-9]{2} [A-Z][a-z]{2} [0-9]{4}' "$HERE/src/NEWS")" +%s)"
-export SOURCE_DATE_EPOCH PHP_UNAME=phox
+export SOURCE_DATE_EPOCH PHP_UNAME=phox PROG_SENDMAIL=/usr/sbin/sendmail
 at_least() { [ "$(printf '%s\n' "$1" "$V" | sort -V | head -n 1)" = "$1" ]; }
 
 # The patched source. The one in this repository stays as it is.
