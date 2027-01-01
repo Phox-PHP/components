@@ -1,0 +1,60 @@
+name: Build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  licences:
+    runs-on: ubuntu-24.04
+    outputs:
+      php: ${{ steps.php.outputs.versions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6.0.0
+      - id: php
+        run: echo "versions=$(cd php && printf '%s\n' [0-9]* | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+
+  box:
+    needs: licences
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ${{ fromJSON(needs.licences.outputs.php) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -qy bison
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: curl-${{ hashFiles('toolchain/**', 'curl/**') }}
+          path: |
+            .build/tools
+            !.build/tools/downloads
+            .build/out/libc
+            .build/out/curl
+            .build/work/curl/install
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: toolchain/fetch.sh && curl/build.sh
+      - run: php/build.sh ${{ matrix.php }}
+      - run: ./box.sh ${{ matrix.php }} box && ls -l box && sha256sum box/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: box-${{ matrix.php }}
+          path: box
+          retention-days: 14
+          if-no-files-found: error
+      - name: Look for calls that wasm does not allow
+        run: php/build.sh ${{ matrix.php }} casts

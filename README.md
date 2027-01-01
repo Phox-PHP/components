@@ -1,6 +1,6 @@
 # Components
 
-The parts that [phox](https://github.com/Phox-PHP) runs, compiled to WebAssembly. Each is a file
+The parts that [phox](https://github.com/Phox-PHP/phox) runs, compiled to WebAssembly. Each is a file
 of its own, so each can be updated alone:
 
 | Component | Versions | Result |
@@ -58,4 +58,14 @@ the patches, so that the two can be read apart.
 2. Port the patches from the nearest version: `php/X.Y/patches/phox`.
 3. `php/build.sh X.Y casts` lists the functions that PHP calls by a wrong type. Processors do not
    mind, WebAssembly ends the program.
-4. Run phox's tests with `PHOX_BOX`, and PHP's own tests against a native build of the same source.
+4. `reuse lint` and [REUSE.toml](REUSE.toml): does the version bundle a library that is not listed?
+5. Run phox's tests with `PHOX_BOX`, and PHP's own tests against a native build of the same source.
+
+## Licence
+
+Our scripts, glue and patches are under the [MIT licence](LICENSE). **Everything else keeps its own**:
+curl has the curl licence, PHP the PHP licence, its engine the Zend licence, and PHP bundles about
+twenty libraries with other ones. The security fixes have the licence of the code they fix.
+
+[REUSE.toml](REUSE.toml) says which licence applies to which file, and [LICENSES](LICENSES) has the texts.
+So whoever passes on a built component has to follow PHP's or curl's terms, not just ours.
