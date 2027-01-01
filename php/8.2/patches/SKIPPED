@@ -1,0 +1,39 @@
+# Patches of Debian's PHP that stay out of ours.
+
+# How Debian builds and packages PHP
+0001-libtool_fixes.patch
+0002-debian_quirks.patch
+0003-php-5.4.9-phpinfo.patch
+0004-extension_api.patch
+0005-php.ini_securitynotes.patch
+0006-php-5.4.7-libdb.patch
+0007-Add-support-for-use-of-the-system-timezone-database.patch
+0008-strcmp_null-OnUpdateErrorLog.patch
+0009-qdbm-is-usr_include_qdbm.patch
+0010-session_save_path.patch
+0011-php-fpm-man-section-and-cleanup.patch
+0012-fpm-config.patch
+0013-php-fpm-sysconfdir.patch
+0014-lp564920-fix-big-files.patch
+0015-temporary-path-fixes-for-multiarch.patch
+0016-hurd-noptrace.patch
+0017-php-5.3.3-macropen.patch
+0018-php-5.2.4-embed.patch
+0019-php-fpm-m68k.patch
+0020-expose_all_built_and_installed_apis.patch
+0021-Use-system-timezone.patch
+0022-php-fpm-do-reload-on-SIGHUP.patch
+0023-php-5.4.8-ldap_r.patch
+0024-php-5.4.9-fixheader.patch
+0025-php-5.6.0-noNO.patch
+0026-hack-phpdbg-to-explicitly-link-with-libedit.patch
+0032-libtool2.2.patch
+
+# Build on the ones above, and are for Hurd, Apache, configure and phpize
+0030-Fix-ext-date-lib-parse_tz-PATH_MAX-HURD-FTBFS.patch
+0034-In-phpize-also-copy-config.guess-config.sub-ltmain.s.patch
+0043-scripts-php-.in-Explicitly-define-the-path-to-sed.patch
+
+# Tell Debian's name servers which version of PHP runs here
+0047-Add-minimal-privacy-preserving-secure-DNS-telemetry-.patch
+0063-Add-support-for-more-text-payload-to-send-CVE-number.patch
