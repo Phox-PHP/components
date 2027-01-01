@@ -58,8 +58,9 @@ the patches, so that the two can be read apart.
 ## Release
 
 CI publishes a release when a component on `main` has a new version or build number, and phox's tests
-pass with it. What was published once never changes. So after a change to a patch, the glue or the
-build, raise `BUILD` in the component's `release` file. CI tells you if you forget.
+pass with it. What was published once never changes. So if a change makes
+a component's file different, raise `BUILD` in its `release` file, or `LIBC_BUILD` in
+`toolchain/versions.sh`. CI compares the files and tells you if you forget.
 
 ## Add a version of PHP
 

@@ -8,6 +8,7 @@ mkdir -p "$TOOLS/downloads" && cd "$TOOLS"
 get() { # url sha256 directory
   local file="downloads/${1##*/}"
   [ -d "$3" ] && return
+  say "download ${1##*/}"
   [ -f "$file" ] || curl -sSfL -o "$file" "$1"
   echo "$2  $file" | sha256sum -c --quiet
   rm -rf "$3.part" && mkdir "$3.part"
@@ -21,10 +22,13 @@ get "$GH/bytecodealliance/wit-bindgen/releases/download/v$WIT_BINDGEN_VERSION/wi
 # with, and a fix in a scanner would silently be missing.
 get "$GH/skvadrik/re2c/releases/download/$RE2C_VERSION/re2c-$RE2C_VERSION.tar.xz" "$RE2C_SHA256" "re2c-$RE2C_VERSION-src"
 if [ ! -x "re2c-$RE2C_VERSION/bin/re2c" ]; then
+  say "build re2c $RE2C_VERSION"
   (
+    # It would also build a variant for each of eleven other languages.
+    others=(--disable-{dlang,golang,haskell,java,js,ocaml,python,rust,swift,vlang,zig})
     unset CC CXX AR RANLIB NM CFLAGS LDFLAGS
     mkdir -p "$WORK/re2c" && cd "$WORK/re2c"
-    quiet configure.log "$TOOLS/re2c-$RE2C_VERSION-src/configure" --prefix="$TOOLS/re2c-$RE2C_VERSION"
+    quiet configure.log "$TOOLS/re2c-$RE2C_VERSION-src/configure" --prefix="$TOOLS/re2c-$RE2C_VERSION" "${others[@]}"
     quiet make.log make -j"$(nproc)" install
   )
 fi

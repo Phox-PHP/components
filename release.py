@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """What goes into a release. CI calls this, see .github/workflows/build.yml.
 
-  release.py check         has a component changed, but not its number?
   release.py pack NAME     .build/out/NAME as .build/release/NAME-VERSION.tar.gz
-  release.py collect DIR   complete DIR for a release: what is published already stays as it is
+  release.py collect DIR   complete DIR for a release. What is published already stays as it is, so
+                           if a component has changed without a new number, this fails.
 
 NAME is libc, curl or php-X.Y. A release always has all components. Its index.json says which.
 """
@@ -19,16 +19,12 @@ def settings(file):
 
 
 def components():
-    """The version of each, and the files that it is made from."""
+    """The version of each."""
     toolchain = settings("toolchain/versions.sh")
-    found = {"libc": (f"{toolchain['WASI_SDK_VERSION']}-{toolchain['LIBC_BUILD']}", ["toolchain"])}
-    shared = {"curl": ["curl", "toolchain"], "php": ["php/glue", "php/build.sh", "toolchain"]}
+    found = {"libc": f"{toolchain['WASI_SDK_VERSION']}-{toolchain['LIBC_BUILD']}"}
     for release in [ROOT / "curl/release", *sorted(ROOT.glob("php/*/release"))]:
-        directory = release.parent.relative_to(ROOT)
         made_of = settings(release)
-        name = str(directory).replace("/", "-")
-        sources = [str(directory), *shared[directory.parts[0]]]
-        found[name] = (f"{made_of['VERSION']}-{made_of['BUILD']}", sources)
+        found[str(release.parent.relative_to(ROOT)).replace("/", "-")] = f"{made_of['VERSION']}-{made_of['BUILD']}"
     return found
 
 
@@ -46,32 +42,25 @@ def published():
         raise
 
 
-def git(*args):
-    return subprocess.run(["git", "-C", ROOT, *args], check=True, capture_output=True, text=True).stdout.strip()
+def commit():
+    return subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def check():
-    old, stale = published(), []
-    for name, (version, sources) in components().items():
-        if name in old and old[name]["version"] == version:
-            git("fetch", "--quiet", "--depth=1", "origin", old[name]["commit"])
-            if changed := git("diff", "--name-only", old[name]["commit"], "HEAD", "--", *sources):
-                stale.append(name)
-                print(f"{name} {version} is published, but these have changed:\n{changed}\n")
-    if stale:
-        sys.exit(f"raise BUILD (or LIBC_BUILD in toolchain/versions.sh) for: {', '.join(stale)}")
+def code(archive):
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        return {f.name: tar.extractfile(f).read() for f in tar if f.name.endswith(".so")}
 
 
 def pack(name):
     """The component's files for a box, and the licences that they have to come with."""
-    version = components()[name][0]
+    version = components()[name]
     directory = name.replace("-", "/", 1)
     licences = ROOT / ("toolchain/licences" if name == "libc" else f"{directory}/src")
     texts = [f for f in licences.rglob("*") if re.match(r"LICEN[CS]E|COPYING|README\.REDIST\.BINS", f.name) and f.is_file()]
     files = {f.name: f.read_bytes() for f in (ROOT / ".build/out" / name).glob("*.so")}
     assert files and texts, name
     files |= {f"licences/{name}/{f.relative_to(licences)}": f.read_bytes() for f in texts}
-    files[f"licences/{name}/SOURCE"] = f"{REPO}/tree/{git('rev-parse', 'HEAD')}\n".encode()
+    files[f"licences/{name}/SOURCE"] = f"{REPO}/tree/{commit()}\n".encode()
     files["licences/phox/LICENSE"] = (ROOT / "LICENSE").read_bytes()
 
     target = ROOT / ".build/release" / file_name(name, version)
@@ -85,18 +74,24 @@ def pack(name):
 
 
 def collect(directory):
-    directory, old, index, new = pathlib.Path(directory), published(), {}, []
-    for name, (version, _) in components().items():
-        file = file_name(name, version)
+    directory, old, index, new, stale = pathlib.Path(directory), published(), {}, [], []
+    for name, version in components().items():
+        path = directory / file_name(name, version)
+        archive = path.read_bytes()
         if name in old and old[name]["version"] == version:
+            with urllib.request.urlopen(f"{LATEST}/{path.name}") as answer:
+                before = answer.read()
+            assert hashlib.sha256(before).hexdigest() == old[name]["sha256"], path.name
+            if code(before) != code(archive):
+                stale.append(f"{name} {version}")
+            path.write_bytes(before)
             index[name] = old[name]
-            with urllib.request.urlopen(f"{LATEST}/{file}") as answer:
-                (directory / file).write_bytes(answer.read())
         else:
             new.append(name)
-            index[name] = {"version": version, "file": file, "commit": git("rev-parse", "HEAD")}
-            index[name]["sha256"] = hashlib.sha256((directory / file).read_bytes()).hexdigest()
-        assert hashlib.sha256((directory / file).read_bytes()).hexdigest() == index[name]["sha256"], file
+            sha256 = hashlib.sha256(archive).hexdigest()
+            index[name] = {"version": version, "file": path.name, "sha256": sha256, "commit": commit()}
+    if stale:
+        sys.exit(f"{', '.join(stale)}: not what is published under this number. Raise its BUILD, see README.md.")
     (directory / "index.json").write_text(json.dumps({"components": index}, indent=2) + "\n")
 
     label = lambda name: name.split("-")[0].replace("php", "PHP") + " " + index[name]["version"].rsplit("-", 1)[0]
@@ -111,4 +106,4 @@ def collect(directory):
 
 if __name__ == "__main__":
     command, *args = sys.argv[1:]
-    {"check": check, "pack": pack, "collect": collect}[command](*args)
+    {"pack": pack, "collect": collect}[command](*args)

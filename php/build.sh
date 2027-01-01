@@ -11,6 +11,10 @@ source "$ROOT/php/$V/release"
 GLUE="$ROOT/php/glue" HERE="$ROOT/php/$V" W="$WORK/php-$V" CURL="$WORK/curl/install"
 S="$W/src" O="$W/build"
 [ -e "$CURL/include/curl/curl.h" ] || { echo "run curl/build.sh first" >&2; exit 1; }
+# The same source always gives the same file: PHP is as old as its release, and knows nothing about
+# the computer that built it.
+SOURCE_DATE_EPOCH="$(date -u -d "$(grep -m1 -oE '^[0-9]{2} [A-Z][a-z]{2} [0-9]{4}' "$HERE/src/NEWS")" +%s)"
+export SOURCE_DATE_EPOCH PHP_UNAME=phox
 at_least() { [ "$(printf '%s\n' "$1" "$V" | sort -V | head -n 1)" = "$1" ]; }
 
 # The patched source. The one in this repository stays as it is.
@@ -47,7 +51,7 @@ step_configure() {
   export PKG_CONFIG_LIBDIR="$CURL/lib/pkgconfig" PKG_CONFIG_PATH=
   local more=()
   at_least 8.0 || more+=(--enable-json) # a choice, back then
-  quiet "$W/configure.log" "$S/configure" --host=wasm32-wasi --build=x86_64-pc-linux-gnu \
+  quiet "$W/configure.log" ../src/configure --host=wasm32-wasi --build=x86_64-pc-linux-gnu \
     --disable-all --enable-embed=static --disable-cgi --disable-cli --disable-phpdbg --enable-opcache \
     --enable-ctype --enable-filter --enable-tokenizer --enable-session --enable-fileinfo --enable-pdo --with-curl \
     --enable-mbstring --disable-mbregex \

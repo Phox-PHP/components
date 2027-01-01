@@ -23,9 +23,16 @@ export CFLAGS="${OPT:--O2} -fPIC -ffile-prefix-map=$ROOT=. $EMULATED -I$ROOT/too
 export LDFLAGS="-lsetjmp -lwasi-emulated-signal -lwasi-emulated-process-clocks -lwasi-emulated-mman -lwasi-emulated-getpid"
 
 say() { echo "== $*"; }
-# A command whose output only matters when it fails.
+# A command whose output only matters when it fails. CI shows all of it, in a group to unfold.
 quiet() { # log command...
-  local log="$1"
+  local log="$1" status=0
   shift
-  "$@" > "$log" 2>&1 || { tail -n 40 "$log" >&2; echo "failed, the whole output is in $log" >&2; return 1; }
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    echo "::group::$(basename "$log" .log)"
+    "$@" 2>&1 | tee "$log" || status=$?
+    echo "::endgroup::"
+  else
+    "$@" > "$log" 2>&1 || status=$?
+  fi
+  [ "$status" = 0 ] || { tail -n 40 "$log" >&2; echo "failed, the whole output is in $log" >&2; return "$status"; }
 }
